@@ -21,9 +21,15 @@ import {
   loginState,
   USER_ID_RE,
   ACCOUNT_LOCK,
+  CHALLENGE_MS,
+  TOTP_PENDING_MS,
+  isTotpCode,
+  normalizeBackupCode,
+  generateBackupCodes,
 } from '../src/core/accounts.js';
 import { can, PERMISSIONS } from '../src/core/permissions.js';
 import { hmacSha256, toHex } from '../src/lib/sha256.js';
+import { totpAt } from '../src/lib/totp.js';
 import { rutCheckDigit } from '../src/core/format.js';
 
 const PASS = 'K7QM3-XRT9P-ZAWD4-N8F2C';
@@ -59,6 +65,15 @@ describe('reglas de cuentas', () => {
     assert.equal(loginState({ estado: 'activo', debeCambiar: true, tempExpira: 10 }, 20), 'clave_inicial_vencida');
     assert.equal(loginState({ estado: 'activo', bloqueadaHasta: 30 }, 20), 'bloqueada');
     assert.equal(loginState({ estado: 'desactivado' }, 20), 'desactivada');
+    assert.equal(isTotpCode('123456'), true);
+    assert.equal(isTotpCode('123 456'), true);
+    assert.equal(isTotpCode('12345'), false);
+    assert.equal(normalizeBackupCode('abcd-2345'), 'ABCD2345');
+    assert.equal(normalizeBackupCode('1234'), '');
+    const codes = generateBackupCodes();
+    assert.equal(codes.length, 8);
+    assert.equal(new Set(codes).size, 8);
+    for (const c of codes) assert.match(c, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
   });
 
   test('permisos: clínicos editan, administrativos ven e ingresan, administradores gestionan', () => {
@@ -94,6 +109,8 @@ async function setup() {
     return { status: res.status, body: await res.json() };
   };
   const teamKey = await importEncKey(keys.encKey);
+  /** Secretos TOTP activos por RUT normalizado para los ayudantes de prueba. */
+  const totpSecrets = new Map();
   /** Datos de una cuenta nueva con su clave inicial, calculados como en el PC. */
   const newAccount = async ({ rut, nombre, rol, admin = false, complemento, uid }) => ({
     id: uid,
@@ -103,11 +120,30 @@ async function setup() {
     perfil: await encryptProfile(teamKey, uid, { nombre, rut, rol }),
     ...(await credentialsFor({ password: initialPassword(rut), teamKeyB64: keys.encKey, uid, complemento, iterations: ITER })),
   });
-  /** Entra como lo hace el PC: pide la sal, deriva y envía `acceso`. */
-  const login = async (rut, password) => {
+  /** Configura Google Authenticator (TOTP) sobre una sesión sin 2FA y guarda el secreto para ingresos futuros. */
+  const enroll2fa = async (token, rut) => {
+    const init = await call('cuentas/totp_iniciar', { token, body: {} });
+    assert.equal(init.status, 200, JSON.stringify(init.body));
+    const secreto = init.body.secreto;
+    const conf = await call('cuentas/totp_confirmar', { token, body: { codigo: totpAt(secreto, clock.t) } });
+    assert.equal(conf.status, 200, JSON.stringify(conf.body));
+    totpSecrets.set(accountRut(rut), secreto);
+    return { secreto, token: conf.body.token, respaldos: conf.body.respaldos };
+  };
+  /** Entra como lo hace el PC: pide la sal, deriva, envía `acceso` y, si corresponde, verifica el 2FA. */
+  const login = async (rut, password, opts = {}) => {
     const { body: s } = await call('cuentas/sal', { body: { rut } });
     const sec = await deriveAccountSecrets(password, s.sal, s.iter);
     const r = await call('cuentas/entrar', { body: { rut, acceso: sec.acceso } });
+    if (r.status === 200 && r.body.requiere2fa && !opts.raw) {
+      let codigo = opts.codigo;
+      if (codigo === undefined) {
+        if (!opts.sameStep) clock.t += 30_000;
+        codigo = totpAt(totpSecrets.get(accountRut(rut)), clock.t);
+      }
+      const r2 = await call('cuentas/verificar_2fa', { body: { desafio: r.body.desafio, codigo } });
+      return { ...r2, sec, desafio: r.body.desafio };
+    }
     return { ...r, sec };
   };
   /** Cambia la clave con la sesión dada. */
@@ -115,10 +151,10 @@ async function setup() {
     const c = await credentialsFor({ password, teamKeyB64: keys.encKey, uid, complemento, iterations: ITER });
     return call('cuentas/clave', { token, body: { ...c, ...(accesoActual ? { accesoActual } : {}) } });
   };
-  return { keys, secret, accounts, store, clock, call, newAccount, login, changePassword, teamKey };
+  return { keys, secret, accounts, store, clock, call, newAccount, enroll2fa, totpSecrets, login, changePassword, teamKey };
 }
 
-/** Activa las cuentas con un primer administrador y deja su clave cambiada. */
+/** Activa las cuentas con un primer administrador, deja su clave cambiada y su 2FA configurado. */
 async function activated() {
   const env = await setup();
   const uid = newUserId();
@@ -130,7 +166,8 @@ async function activated() {
   assert.equal(first.status, 200);
   const changed = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, 'Ojo2026');
   assert.equal(changed.status, 200);
-  return { ...env, adminId: uid, adminToken: changed.body.token };
+  const mfa = await env.enroll2fa(changed.body.token, ADMIN_RUT);
+  return { ...env, adminId: uid, adminToken: mfa.token, adminTotp: mfa.secreto, adminBackups: mfa.respaldos };
 }
 
 describe('servidor de cuentas', () => {
@@ -174,13 +211,21 @@ describe('servidor de cuentas', () => {
     // Sin cambiar la clave: no sincroniza ni registra eventos.
     assert.equal((await env.call('sync/list', { method: 'GET', token: r.body.token })).body.code, 'debe_cambiar_clave');
     assert.equal((await env.call('cuentas/eventos', { token: r.body.token, body: { eventos: [] } })).status, 403);
-    // Cambio de clave: ahora sincroniza, y la clave inicial deja de servir.
+    // Cambio de clave: ahora exige configurar Google Authenticator (2FA) antes de sincronizar.
     const c = await env.changePassword(r.body.token, uid, u.complemento, 'Ojo2026');
     assert.equal(c.status, 200);
-    assert.equal((await env.call('sync/list', { method: 'GET', token: c.body.token })).status, 200);
+    assert.equal(c.body.debeConfigurar2fa, true);
+    assert.equal((await env.call('sync/list', { method: 'GET', token: c.body.token })).body.code, 'debe_configurar_2fa');
+    assert.equal((await env.call('cuentas/eventos', { token: c.body.token, body: { eventos: [] } })).body.code, 'debe_configurar_2fa');
+    // Tras activar 2FA: ahora sincroniza, y la clave inicial deja de servir.
+    const mfa = await env.enroll2fa(c.body.token, ADMIN_RUT);
+    assert.equal(mfa.respaldos.length, 8);
+    assert.equal((await env.call('sync/list', { method: 'GET', token: mfa.token })).status, 200);
     assert.equal((await env.login(ADMIN_RUT, '17752753')).status, 401);
     const again = await env.login(ADMIN_RUT, 'Ojo2026');
     assert.equal(again.body.usuario.debeCambiar, false);
+    assert.equal(again.body.usuario.debeConfigurar2fa, false);
+    assert.equal(again.body.usuario.totpSecreto, mfa.secreto);
     assert.equal(
       await unwrapTeamKey(again.body.usuario.envuelta, {
         envoltura: again.sec.envoltura,
@@ -191,10 +236,12 @@ describe('servidor de cuentas', () => {
     );
   });
 
-  test('el servidor no guarda RUT, nombres ni claves en claro', async () => {
+  test('el servidor no guarda RUT, nombres, claves ni secretos 2FA en claro', async () => {
     const env = await activated();
     const all = JSON.stringify([...env.store._map.entries()]);
-    for (const s of ['17752753', 'Admin Prueba', 'Ojo2026', env.keys.encKey]) assert.equal(all.includes(s), false, s);
+    for (const s of ['17752753', 'Admin Prueba', 'Ojo2026', env.keys.encKey, env.adminTotp, ...env.adminBackups]) {
+      assert.equal(all.includes(s), false, s);
+    }
   });
 
   test('cambio de clave fuera del primer ingreso: exige la actual', async () => {
@@ -252,10 +299,10 @@ describe('servidor de cuentas', () => {
     const dup = await env.newAccount({ rut: '11111111-1', nombre: 'Otra', rol: 'medico', complemento: prep2.complemento, uid: uid2 });
     assert.equal((await env.call('cuentas/crear', { token: env.adminToken, body: dup })).status, 409);
 
-    // La administrativa entra, cambia su clave y sincroniza; no puede administrar.
+    // La administrativa entra, cambia su clave, activa 2FA y sincroniza; no puede administrar.
     const first = await env.login('11.111.111-1', '11111111');
     const c = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, 'Admis1');
-    const tok = c.body.token;
+    const tok = (await env.enroll2fa(c.body.token, '11.111.111-1')).token;
     assert.equal((await env.call('sync/list', { method: 'GET', token: tok })).status, 200);
     assert.equal((await env.call('cuentas/usuarios', { method: 'GET', token: tok })).status, 403);
     assert.equal((await env.call('cuentas/crear', { token: tok, body: dup })).status, 403);
@@ -382,13 +429,15 @@ test('recuperar un administrador con la contraseña del equipo (script de operac
   const accounts = createAccounts({ store: env.store, secret: tokenHash(env.keys.token), now: () => env.clock.t });
   const creds = (rut) => (uid, complemento) =>
     credentialsFor({ password: initialPassword(rut), teamKeyB64: env.keys.encKey, uid, complemento, iterations: ITER });
-  // La cuenta existente vuelve a la clave inicial, como administradora activa.
+  // La cuenta existente vuelve a la clave inicial, sin 2FA y como administradora activa.
   assert.equal((await env.login(ADMIN_RUT, 'Olvidada1')).status, 401);
   const r = await accounts.recoverAdmin({ rut: ADMIN_RUT, credentials: creds(ADMIN_RUT) });
   assert.deepEqual(r, { uid: env.adminId, creada: false });
-  const back = await env.login(ADMIN_RUT, '17752753');
+  const back = await env.login(ADMIN_RUT, '17752753', { raw: true });
   assert.equal(back.status, 200);
+  assert.equal(back.body.requiere2fa, undefined, 'recoverAdmin también reinicia el 2FA');
   assert.equal(back.body.usuario.debeCambiar, true);
+  assert.equal(back.body.usuario.debeConfigurar2fa, true);
   assert.equal(back.body.usuario.admin, true);
   // Un RUT sin cuenta: se crea (con nombre) como administrador.
   await assert.rejects(accounts.recoverAdmin({ rut: '11.111.111-1', credentials: creds('11.111.111-1') }), /nombre/);
@@ -434,8 +483,8 @@ async function raw(env, path, { method = 'POST', body, headers = {} } = {}) {
   return { status: res.status, headers: res.headers, body: await res.json() };
 }
 
-/** Cuenta nueva creada por el administrador; con `password`, ya con su clave cambiada. */
-async function addUser(env, { rut, rol = 'medico', admin = false, password }) {
+/** Cuenta nueva creada por el administrador; con `password`, ya con su clave cambiada (y 2FA salvo `skip2fa`). */
+async function addUser(env, { rut, rol = 'medico', admin = false, password, skip2fa = false }) {
   const uid = newUserId();
   const { body: prep } = await env.call('cuentas/preparar', { token: env.adminToken, body: { id: uid } });
   const acc = await env.newAccount({ rut, nombre: 'Persona Prueba', rol, admin, complemento: prep.complemento, uid });
@@ -446,7 +495,9 @@ async function addUser(env, { rut, rol = 'medico', admin = false, password }) {
   if (!password) return { uid, acc, token: first.body.token };
   const c = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, password);
   assert.equal(c.status, 200);
-  return { uid, acc, token: c.body.token };
+  if (skip2fa) return { uid, acc, token: c.body.token };
+  const mfa = await env.enroll2fa(c.body.token, rut);
+  return { uid, acc, token: mfa.token, secreto: mfa.secreto, respaldos: mfa.respaldos };
 }
 
 /** Contenido (sin verificar) de un token de sesión. */
@@ -462,6 +513,7 @@ const ADMIN_ROUTES = [
   ['crear', 'POST'],
   ['editar', 'POST'],
   ['restablecer', 'POST'],
+  ['restablecer_2fa', 'POST'],
   ['auditoria', 'GET'],
 ];
 const HEX = 'ab'.repeat(32);
@@ -543,7 +595,15 @@ describe('servidor de cuentas: rutas, cuerpo y configuración', () => {
 describe('servidor de cuentas: niveles de acceso', () => {
   test('rutas con sesión sin token (o con la contraseña del equipo tras activar) → 401', async () => {
     const env = await activated();
-    for (const [action, method] of [['salir', 'POST'], ['clave', 'POST'], ['eventos', 'POST'], ...ADMIN_ROUTES]) {
+    for (const [action, method] of [
+      ['salir', 'POST'],
+      ['clave', 'POST'],
+      ['totp_iniciar', 'POST'],
+      ['totp_confirmar', 'POST'],
+      ['totp_respaldos', 'POST'],
+      ['eventos', 'POST'],
+      ...ADMIN_ROUTES,
+    ]) {
       const none = await env.call(`cuentas/${action}`, { method });
       assert.equal(none.status, 401, `${action} sin token`);
       assert.equal(none.body.code, 'sesion_invalida');
@@ -1191,5 +1251,260 @@ describe('almacén de cuentas: updateUser', () => {
     assert.equal(await store.get('k'), 5);
     await store.delete('k');
     assert.equal((await store.setJSON('k', 6, { onlyIfMatch: fresh })).modified, false, 'borrada, su etag ya no sirve');
+  });
+});
+
+describe('servidor de cuentas: doble autentificación TOTP (ADR 0017)', () => {
+  const RUT = '22.222.222-2';
+
+  test('sin 2FA configurado: bloquea sincronización, eventos y administración hasta confirmar el código', async () => {
+    const env = await activated();
+    const { uid, token: initialTok } = await addUser(env, { rut: RUT, admin: true });
+    // Con clave inicial tampoco puede iniciar 2FA todavía.
+    assert.equal((await env.call('cuentas/totp_iniciar', { token: initialTok, body: {} })).body.code, 'debe_cambiar_clave');
+    // Tras cambiar la clave pero sin 2FA: sesión restringida.
+    const u = await env.store.get(`_cuentas/u/${uid}`, { type: 'json' });
+    assert.equal(u.totp, undefined);
+    const { token: no2fa } = await addUser(env, { rut: '33.333.333-3', admin: true, password: 'Admin#2026', skip2fa: true });
+    assert.equal((await env.call('sync/list', { method: 'GET', token: no2fa })).body.code, 'debe_configurar_2fa');
+    assert.equal((await env.call('cuentas/eventos', { token: no2fa, body: { eventos: [] } })).body.code, 'debe_configurar_2fa');
+    for (const [action, method] of ADMIN_ROUTES) {
+      const r = await env.call(`cuentas/${action}`, { method, token: no2fa, body: { id: newUserId() } });
+      assert.equal(r.status, 403, action);
+      assert.equal(r.body.code, 'debe_configurar_2fa', action);
+    }
+    // Confirmar antes de iniciar → 400.
+    assert.equal((await env.call('cuentas/totp_confirmar', { token: no2fa, body: { codigo: '123456' } })).body.code, 'totp_expirado');
+    // Iniciar y probar código mal formado, incorrecto y vencido (>15 min).
+    const init1 = await env.call('cuentas/totp_iniciar', { token: no2fa, body: {} });
+    assert.equal(init1.status, 200);
+    assert.equal((await env.call('cuentas/totp_confirmar', { token: no2fa, body: { codigo: 'abc' } })).status, 400);
+    const bad = totpAt(init1.body.secreto, env.clock.t) === '000000' ? '111111' : '000000';
+    assert.equal((await env.call('cuentas/totp_confirmar', { token: no2fa, body: { codigo: bad } })).status, 400);
+    env.clock.t += TOTP_PENDING_MS + 1000;
+    assert.equal(
+      (await env.call('cuentas/totp_confirmar', { token: no2fa, body: { codigo: totpAt(init1.body.secreto, env.clock.t) } })).body.code,
+      'totp_expirado',
+    );
+    // Nuevo inicio y confirmación correcta: desbloquea todo.
+    const mfa = await env.enroll2fa(no2fa, '33.333.333-3');
+    assert.equal(mfa.respaldos.length, 8);
+    assert.equal((await env.call('sync/list', { method: 'GET', token: mfa.token })).status, 200);
+    assert.equal((await env.call('cuentas/usuarios', { method: 'GET', token: mfa.token })).status, 200);
+  });
+
+  test('paso 1 no entrega secretos; paso 2 valida desafío, vencimiento, bloqueo por 5 fallos y anti-reuso', async () => {
+    const env = await activated();
+    const { secreto } = await addUser(env, { rut: RUT, password: 'Otra#2026' });
+    const step1 = await env.login(RUT, 'Otra#2026', { raw: true });
+    assert.equal(step1.status, 200);
+    assert.equal(step1.body.requiere2fa, true);
+    assert.ok(typeof step1.body.desafio === 'string' && step1.body.desafio.startsWith('m1.'));
+    assert.equal(step1.body.token, undefined, 'no entrega token antes del 2FA');
+    assert.equal(step1.body.usuario, undefined, 'no entrega envuelta ni perfil antes del 2FA');
+
+    // Desafío mal formado o manipulado.
+    assert.equal((await env.call('cuentas/verificar_2fa', { body: { desafio: step1.body.desafio, codigo: 'x' } })).status, 400);
+    const badChall = step1.body.desafio.replace(/.$/, (c) => (c === '0' ? '1' : '0'));
+    assert.equal(
+      (await env.call('cuentas/verificar_2fa', { body: { desafio: badChall, codigo: '123456' } })).body.code,
+      'desafio_expirado',
+    );
+
+    // 5 códigos 2FA incorrectos bloquean la cuenta igual que 5 claves malas.
+    env.clock.t += 60_000;
+    const valid = totpAt(secreto, env.clock.t);
+    const wrong = valid === '000000' ? '111111' : '000000';
+    for (let i = 0; i < ACCOUNT_LOCK.maxFails; i++) {
+      const r = await env.call('cuentas/verificar_2fa', { body: { desafio: step1.body.desafio, codigo: wrong } });
+      assert.equal(r.status, 401);
+      assert.equal(r.body.code, 'codigo_2fa');
+    }
+    assert.equal(
+      (await env.call('cuentas/verificar_2fa', { body: { desafio: step1.body.desafio, codigo: valid } })).status,
+      423,
+      'bloqueada incluso con el código válido',
+    );
+    // Tras el bloqueo (15 min), el desafío anterior venció (5 min).
+    env.clock.t += 16 * 60_000;
+    assert.equal(
+      (await env.call('cuentas/verificar_2fa', { body: { desafio: step1.body.desafio, codigo: totpAt(secreto, env.clock.t) } })).body.code,
+      'desafio_expirado',
+    );
+    // Nuevo desafío + vencimiento exacto (>5 min).
+    const fresh = await env.login(RUT, 'Otra#2026', { raw: true });
+    env.clock.t += CHALLENGE_MS + 1000;
+    assert.equal(
+      (await env.call('cuentas/verificar_2fa', { body: { desafio: fresh.body.desafio, codigo: totpAt(secreto, env.clock.t) } })).body.code,
+      'desafio_expirado',
+    );
+
+    // Anti-reuso: el mismo código de 6 dígitos solo sirve una vez.
+    const s1 = await env.login(RUT, 'Otra#2026', { raw: true });
+    const code = totpAt(secreto, env.clock.t);
+    const ok = await env.call('cuentas/verificar_2fa', { body: { desafio: s1.body.desafio, codigo: code } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.usuario.totpSecreto, secreto);
+    assert.equal(ok.body.usuario.respaldosRestantes, 8);
+    const s2 = await env.login(RUT, 'Otra#2026', { raw: true });
+    const replay = await env.call('cuentas/verificar_2fa', { body: { desafio: s2.body.desafio, codigo: code } });
+    assert.equal(replay.status, 401);
+    assert.equal(replay.body.code, 'codigo_2fa');
+    env.clock.t += 30_000;
+    assert.equal(
+      (await env.call('cuentas/verificar_2fa', { body: { desafio: s2.body.desafio, codigo: totpAt(secreto, env.clock.t) } })).status,
+      200,
+    );
+
+    // Auditoría registró los fallos de 2FA.
+    const day = new Date(env.clock.t).toISOString().slice(0, 10);
+    const adminTok = (await env.login(ADMIN_RUT, 'Ojo2026')).body.token;
+    const aud = await env.call(`cuentas/auditoria?desde=${day}&hasta=${day}`, { method: 'GET', token: adminTok });
+    assert.ok(aud.body.eventos.some((e) => e.ev === 'sesion.fallida_2fa'));
+  });
+
+  test('códigos de respaldo: un solo uso, regeneración exige clave + TOTP (no respaldo), y reconfigurar rota todo', async () => {
+    const env = await activated();
+    const { secreto, respaldos } = await addUser(env, { rut: RUT, password: 'Otra#2026' });
+    // Uso de código de respaldo en minúsculas y sin guión.
+    const useCode = respaldos[0].toLowerCase().replace('-', '');
+    const withBackup = await env.login(RUT, 'Otra#2026', { codigo: useCode });
+    assert.equal(withBackup.status, 200);
+    assert.equal(withBackup.body.usuario.respaldosRestantes, 7);
+    assert.equal(withBackup.body.usuario.totpSecreto, secreto);
+    // El mismo código de respaldo ya no vuelve a servir.
+    const again = await env.login(RUT, 'Otra#2026', { codigo: respaldos[0] });
+    assert.equal(again.status, 401);
+    assert.equal(again.body.code, 'codigo_2fa');
+
+    // Regenerar códigos de respaldo exige clave actual + código TOTP (rechaza código de respaldo).
+    const tok = withBackup.body.token;
+    const accesoActual = withBackup.sec.acceso;
+    assert.equal((await env.call('cuentas/totp_respaldos', { token: tok, body: {} })).status, 400);
+    assert.equal(
+      (await env.call('cuentas/totp_respaldos', { token: tok, body: { accesoActual: HEX, codigo: totpAt(secreto, env.clock.t) } })).status,
+      401,
+    );
+    assert.equal(
+      (await env.call('cuentas/totp_respaldos', { token: tok, body: { accesoActual, codigo: respaldos[1] } })).body.code,
+      'codigo_2fa',
+      'no acepta un código de respaldo para generar otros nuevos',
+    );
+    env.clock.t += 30_000;
+    const regen = await env.call('cuentas/totp_respaldos', {
+      token: tok,
+      body: { accesoActual, codigo: totpAt(secreto, env.clock.t) },
+    });
+    assert.equal(regen.status, 200);
+    assert.equal(regen.body.respaldos.length, 8);
+    // Los respaldos viejos dejaron de servir; los nuevos sí.
+    assert.equal((await env.login(RUT, 'Otra#2026', { codigo: respaldos[1] })).status, 401);
+    assert.equal((await env.login(RUT, 'Otra#2026', { codigo: regen.body.respaldos[0] })).status, 200);
+
+    // Reconfigurar Google Authenticator (cambio de teléfono): exige clave actual + 2FA actual.
+    assert.equal((await env.call('cuentas/totp_iniciar', { token: tok, body: {} })).status, 400);
+    assert.equal(
+      (await env.call('cuentas/totp_iniciar', { token: tok, body: { accesoActual: HEX, codigo: regen.body.respaldos[1] } })).status,
+      401,
+    );
+    env.clock.t += 30_000;
+    const reinit = await env.call('cuentas/totp_iniciar', {
+      token: tok,
+      body: { accesoActual, codigo: totpAt(secreto, env.clock.t) },
+    });
+    assert.equal(reinit.status, 200);
+    assert.notEqual(reinit.body.secreto, secreto);
+    const reconf = await env.call('cuentas/totp_confirmar', {
+      token: tok,
+      body: { codigo: totpAt(reinit.body.secreto, env.clock.t) },
+    });
+    assert.equal(reconf.status, 200);
+    // El secreto anterior ya no sirve; el nuevo sí.
+    env.clock.t += 30_000;
+    assert.equal((await env.login(RUT, 'Otra#2026', { codigo: totpAt(secreto, env.clock.t) })).status, 401);
+    assert.equal((await env.login(RUT, 'Otra#2026', { codigo: totpAt(reinit.body.secreto, env.clock.t) })).status, 200);
+
+    const day = new Date(env.clock.t).toISOString().slice(0, 10);
+    const aud = await env.call(`cuentas/auditoria?desde=${day}&hasta=${day}`, { method: 'GET', token: env.adminToken });
+    const evs = aud.body.eventos.map((e) => e.ev);
+    for (const ev of ['sesion.totp_activar', 'sesion.respaldo_2fa', 'sesion.totp_respaldos', 'sesion.totp_reconfigurar']) {
+      assert.ok(evs.includes(ev), ev);
+    }
+  });
+
+  test('administración: restablecer_2fa cierra sesiones, borra 2FA y obliga a reconfigurar', async () => {
+    const env = await activated();
+    const { uid, token } = await addUser(env, { rut: RUT, password: 'Otra#2026' });
+    assert.equal((await env.call('cuentas/restablecer_2fa', { token: env.adminToken, body: { id: newUserId() } })).status, 404);
+    const listBefore = (await env.call('cuentas/usuarios', { method: 'GET', token: env.adminToken })).body.usuarios;
+    const uBefore = listBefore.find((x) => x.id === uid);
+    assert.equal(uBefore.totpActivo, true);
+    assert.equal(uBefore.respaldosRestantes, 8);
+
+    const r = await env.call('cuentas/restablecer_2fa', { token: env.adminToken, body: { id: uid } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    const listAfter = (await env.call('cuentas/usuarios', { method: 'GET', token: env.adminToken })).body.usuarios;
+    const uAfter = listAfter.find((x) => x.id === uid);
+    assert.equal(uAfter.totpActivo, false);
+    assert.equal(uAfter.respaldosRestantes, 0);
+    // La sesión previa dejó de servir.
+    assert.equal((await env.call('sync/list', { method: 'GET', token })).status, 401);
+    // Vuelve a entrar directo (sin paso 2) pero con debeConfigurar2fa: true.
+    const back = await env.login(RUT, 'Otra#2026', { raw: true });
+    assert.equal(back.status, 200);
+    assert.equal(back.body.requiere2fa, undefined);
+    assert.equal(back.body.usuario.debeConfigurar2fa, true);
+    assert.equal((await env.call('sync/list', { method: 'GET', token: back.body.token })).body.code, 'debe_configurar_2fa');
+    // Auditoría registra usuario.restablecer_2fa y motivo totp_restablecido.
+    const day = new Date(env.clock.t).toISOString().slice(0, 10);
+    const aud = await env.call(`cuentas/auditoria?desde=${day}&hasta=${day}`, { method: 'GET', token: env.adminToken });
+    assert.ok(aud.body.eventos.some((e) => e.ev === 'usuario.restablecer_2fa' && e.obj === uid));
+    assert.ok(aud.body.sesiones.some((s) => s.uid === uid && s.motivo === 'totp_restablecido'));
+  });
+
+  test('concurrencia 2FA: mismo código TOTP, mismo respaldo y carrera con restablecer_2fa', async () => {
+    const env = await activated();
+    const { uid, secreto, respaldos } = await addUser(env, { rut: RUT, password: 'Otra#2026' });
+
+    // 1. Dos ingresos simultáneos con el mismo código TOTP → solo uno entra.
+    env.clock.t += 30_000;
+    const c1 = (await env.login(RUT, 'Otra#2026', { raw: true })).body.desafio;
+    const c2 = (await env.login(RUT, 'Otra#2026', { raw: true })).body.desafio;
+    const code = totpAt(secreto, env.clock.t);
+    const [a, b] = await race(
+      env,
+      uid,
+      () => env.call('cuentas/verificar_2fa', { body: { desafio: c1, codigo: code } }),
+      () => env.call('cuentas/verificar_2fa', { body: { desafio: c2, codigo: code } }),
+    );
+    assert.deepEqual([a.status, b.status].sort(), [200, 401]);
+    assert.equal((a.status === 401 ? a : b).body.code, 'codigo_2fa');
+
+    // 2. Dos ingresos simultáneos con el mismo código de respaldo → solo uno lo consume.
+    const d1 = (await env.login(RUT, 'Otra#2026', { raw: true })).body.desafio;
+    const d2 = (await env.login(RUT, 'Otra#2026', { raw: true })).body.desafio;
+    const [ba, bb] = await race(
+      env,
+      uid,
+      () => env.call('cuentas/verificar_2fa', { body: { desafio: d1, codigo: respaldos[0] } }),
+      () => env.call('cuentas/verificar_2fa', { body: { desafio: d2, codigo: respaldos[0] } }),
+    );
+    assert.deepEqual([ba.status, bb.status].sort(), [200, 401]);
+    assert.equal((await env.store.get(`_cuentas/u/${uid}`, { type: 'json' })).totp.respaldos.length, 7);
+
+    // 3. verificar_2fa a la vez que admin restablecer_2fa → gana restablecer_2fa.
+    env.clock.t += 30_000;
+    const d3 = (await env.login(RUT, 'Otra#2026', { raw: true })).body.desafio;
+    const [ver, reset] = await race(
+      env,
+      uid,
+      () => env.call('cuentas/verificar_2fa', { body: { desafio: d3, codigo: totpAt(secreto, env.clock.t) } }),
+      () => env.call('cuentas/restablecer_2fa', { token: env.adminToken, body: { id: uid } }),
+    );
+    assert.equal(reset.status, 200);
+    assert.equal(ver.status, 401);
+    assert.equal(ver.body.code, 'desafio_expirado');
+    assert.equal((await env.store.get(`_cuentas/u/${uid}`, { type: 'json' })).totp, null);
   });
 });

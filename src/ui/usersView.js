@@ -29,8 +29,9 @@ const ADMIN_OPTIONS = [
 ];
 
 /**
- * @typedef {{id: string, rol: string, admin: boolean, estado: string, debeCambiar: boolean, tempExpira: number | null,
- *   creado: number, ultimoIngreso: number | null, bloqueadaHasta: number, nombre: string, rut: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} UsuarioVista
+ * @typedef {{id: string, rol: string, admin: boolean, estado: string, debeCambiar: boolean, totpActivo?: boolean,
+ *   respaldosRestantes?: number, tempExpira: number | null, creado: number, ultimoIngreso: number | null,
+ *   bloqueadaHasta: number, nombre: string, rut: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} UsuarioVista
  */
 
 /**
@@ -47,6 +48,7 @@ function userTags(u, now) {
   return [
     u.admin && html`<span class="tag">Administrador/a</span>`,
     u.estado !== 'activo' && html`<span class="state bad">Desactivada</span>`,
+    u.estado === 'activo' && (u.totpActivo ? html`<span class="tag">2FA activo</span>` : html`<span class="state pend">Sin 2FA</span>`),
     u.estado === 'activo' && u.debeCambiar && initialPasswordTag(u.tempExpira, now),
     u.bloqueadaHasta > now && html`<span class="state bad">Bloqueada por intentos</span>`,
   ].filter(Boolean);
@@ -134,6 +136,7 @@ export function initUsersView(ctx) {
               <div class="pact">
                 <button type="button" class="ib sm" data-a="edit" data-id="${u.id}" title="Editar" aria-label="Editar a ${u.nombre}">${icon('edit')}</button>
                 <button type="button" class="ib sm" data-a="reset" data-id="${u.id}" title="Restablecer clave" aria-label="Restablecer la clave de ${u.nombre}">${icon('lock')}</button>
+                ${u.totpActivo ? html`<button type="button" class="btn sm" data-a="reset2fa" data-id="${u.id}">Restablecer 2FA</button>` : ''}
                 <button type="button" class="btn sm" data-a="toggle" data-id="${u.id}">${u.estado === 'activo' ? 'Desactivar' : 'Reactivar'}</button>
               </div>
             </div>`;
@@ -292,6 +295,24 @@ export function initUsersView(ctx) {
   }
 
   /** @param {UsuarioVista} u */
+  async function reset2fa(u) {
+    const ok = await uiConfirm({
+      title: 'Restablecer Google Authenticator (2FA)',
+      message: `Se desactivará el segundo factor de ${u.nombre} y se cerrarán sus sesiones abiertas. Al volver a entrar deberá escanear un nuevo código QR.`,
+      tone: 'warn',
+      okLabel: 'Restablecer 2FA',
+    });
+    if (!ok) return;
+    try {
+      await api.restablecer2fa(await token(), u.id);
+      await load();
+      toast(`2FA de ${u.nombre} restablecido`);
+    } catch (e) {
+      uiAlert({ title: 'No se restableció el 2FA', message: /** @type {Error} */ (e).message, tone: 'danger' });
+    }
+  }
+
+  /** @param {UsuarioVista} u */
   async function toggle(u) {
     const off = u.estado === 'activo';
     if (off) {
@@ -334,6 +355,7 @@ export function initUsersView(ctx) {
     const a = /** @type {HTMLElement} */ (b).dataset.a;
     if (a === 'edit') edit(u);
     if (a === 'reset') void reset(u);
+    if (a === 'reset2fa') void reset2fa(u);
     if (a === 'toggle') void toggle(u);
   });
   ctx.on(TOPICS.CUENTA, () => {

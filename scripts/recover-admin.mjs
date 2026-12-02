@@ -69,5 +69,5 @@ const r = await accounts.recoverAdmin({
   perfil: nombre ? (uid) => encryptProfile(teamKey, uid, { nombre, rut, rol: 'medico' }) : undefined,
 });
 console.log(
-  `${r.creada ? 'Cuenta creada' : 'Cuenta recuperada'}: ${rut} es administrador/a. Entra con la clave inicial ${initialPassword(rut)} y crea una nueva (vence en 7 días).`,
+  `${r.creada ? 'Cuenta creada' : 'Cuenta recuperada'}: ${rut} es administrador/a (2FA restablecido). Entra con la clave inicial ${initialPassword(rut)}, crea tu clave y activa Google Authenticator (vence en 24 h).`,
 );

@@ -9,6 +9,10 @@ import {
   isCredentials,
   isLogin,
   isTokenPayload,
+  isChallengePayload,
+  isTotpVerifyBody,
+  isTotpConfirmBody,
+  isReauthBody,
   newAccountData,
   accountChanges,
   logoutReason,
@@ -59,11 +63,22 @@ test('alta: el primer problema en orden (id, RUT, profesión, perfil, credencial
   assert.deepEqual(newAccountData({ ...ALTA, iter: 1 }), { error: 'Credenciales inválidas' });
 });
 
-test('entrar y token: forma mínima', () => {
+test('entrar, token y 2FA: forma mínima', () => {
   assert.ok(isLogin({ rut: '17.752.753-K', acceso: 'f'.repeat(64) }));
   assert.ok(!isLogin({ rut: 'x', acceso: 'f'.repeat(64) }) && !isLogin({ rut: '17.752.753-K' }));
   assert.ok(isTokenPayload({ u: 'u1', s: 's1', e: 1 }));
   assert.ok(!isTokenPayload({ u: 'u1', s: 's1', e: Infinity }) && !isTokenPayload(null) && !isTokenPayload({ u: 1, s: 's', e: 1 }));
+  assert.ok(isChallengePayload({ u: 'u1', t: 't1', v: 'abcd', e: 1 }));
+  assert.ok(!isChallengePayload({ u: 'u1', t: 't1', e: 1 }) && !isChallengePayload(null));
+  const des = 'm1.' + 'a'.repeat(40);
+  assert.ok(isTotpVerifyBody({ desafio: des, codigo: '123 456' }));
+  assert.ok(isTotpVerifyBody({ desafio: des, codigo: 'ABCD-EFGH' }));
+  assert.ok(!isTotpVerifyBody({ desafio: 'corto', codigo: '123456' }));
+  assert.ok(!isTotpVerifyBody({ desafio: des, codigo: '12345' }));
+  assert.ok(isTotpConfirmBody({ codigo: '654321' }));
+  assert.ok(!isTotpConfirmBody({ codigo: 'ABCD-EFGH' }));
+  assert.ok(isReauthBody({ accesoActual: 'a'.repeat(64), codigo: '123456' }));
+  assert.ok(!isReauthBody({ accesoActual: 'malo', codigo: '123456' }));
 });
 
 test('cambios a una cuenta: solo los campos pedidos, validados; admin es estrictamente true', () => {

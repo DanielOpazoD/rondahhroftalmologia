@@ -22,6 +22,8 @@ const publicUser = (u) => ({
   admin: u.admin,
   estado: u.estado,
   debeCambiar: u.debeCambiar,
+  totpActivo: Boolean(u.totp),
+  respaldosRestantes: u.totp ? u.totp.respaldos.length : 0,
   tempExpira: u.tempExpira,
   perfil: u.perfil,
   creado: u.creado,
@@ -157,6 +159,19 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     return json(200, { ok: true });
   }
 
+  /** Restablece el 2FA de una cuenta (p. ej. celular perdido): cierra sus sesiones y exige re-enrolamiento. @param {PeticionConSesion} p */
+  async function restablecer2fa({ b, t, a, me }) {
+    const r = isUserId(b.id)
+      ? await db.updateUser(b.id, (cur) => ({ ...cur, totp: null, totpPendiente: null, fallos: 0, bloqueadaHasta: 0, actualizado: t }))
+      : null;
+    if (!r || !r.despues) return fail(404, 'no_existe', 'La cuenta no existe.');
+    const u = r.despues;
+    await attempts.clear('cuenta', u.id);
+    await db.closeSessionsOf(u.id, 'totp_restablecido');
+    await db.audit({ ev: 'usuario.restablecer_2fa', u: me.id, s: a.sid, obj: u.id });
+    return json(200, { ok: true });
+  }
+
   /** @param {PeticionConSesion} p */
   async function editar({ b, t, a, me }) {
     const v = accountChanges(b);
@@ -234,7 +249,9 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     const c = await credentials(uid, keys.complementOf(uid));
     if (!isCredentials(c)) throw new Error('Credenciales inválidas');
     if (u) {
-      const r = await db.updateUser(uid, (cur) => withInitialPassword({ ...cur, admin: true, estado: 'activo' }, c, t));
+      const r = await db.updateUser(uid, (cur) =>
+        withInitialPassword({ ...cur, admin: true, estado: 'activo', totp: null, totpPendiente: null }, c, t),
+      );
       if (!r) throw new Error('La cuenta ya no existe');
       await attempts.clear('cuenta', uid);
       await db.closeSessionsOf(uid, 'clave_restablecida');
@@ -247,5 +264,5 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     return { uid, creada: !u };
   }
 
-  return { activar, prepararPrimero, preparar, crear, restablecer, editar, auditoria, usuarios, recoverAdmin };
+  return { activar, prepararPrimero, preparar, crear, restablecer, restablecer2fa, editar, auditoria, usuarios, recoverAdmin };
 }

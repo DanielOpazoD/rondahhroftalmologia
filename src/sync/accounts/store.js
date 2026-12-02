@@ -11,10 +11,13 @@ import { accountRut, USER_ID_RE, SESSION_MS } from '../../core/accounts.js';
 
 /** @typedef {import('../server.js').BlobStore} BlobStore */
 /**
+ * @typedef {{id: string, secreto: {iv: string, ct: string}, respaldos: string[], activado: number, ultimoPaso: number}} TotpCuenta
+ * @typedef {{id: string, secreto: {iv: string, ct: string}, creado: number}} TotpPendiente
  * @typedef {{
  *   id: string, rutHash: string, rol: string, admin: boolean, estado: import('./validate.js').EstadoCuenta,
  *   debeCambiar: boolean, tempExpira: number | null, sal: string, iter: number, verificador: string,
  *   envuelta: {iv: string, ct: string}, perfil: {iv: string, ct: string},
+ *   totp?: TotpCuenta | null, totpPendiente?: TotpPendiente | null,
  *   fallos: number, bloqueadaHasta: number, creado: number, creadoPor: string | null,
  *   actualizado: number, ultimoIngreso: number | null, claveCambiada: number | null,
  * }} Cuenta

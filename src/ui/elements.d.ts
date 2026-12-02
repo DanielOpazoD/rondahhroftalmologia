@@ -7,6 +7,7 @@
  * a mano. tests/elementos.test.js falla si no está al día.
  */
 export interface ElementosPorId {
+  '#acct2fa': HTMLButtonElement;
   '#acctActivate': HTMLElement;
   '#acctActivateBtn': HTMLButtonElement;
   '#acctCard': HTMLElement;
@@ -285,6 +286,23 @@ export interface ElementosPorId {
   '#tbName': HTMLElement;
   '#tbState': HTMLElement;
   '#toast': HTMLElement;
+  '#totpBack': HTMLButtonElement;
+  '#totpCode': HTMLInputElement;
+  '#totpCodesDone': HTMLButtonElement;
+  '#totpCodesForm': HTMLFormElement;
+  '#totpCodesList': HTMLElement;
+  '#totpCopyCodes': HTMLButtonElement;
+  '#totpCopyKey': HTMLButtonElement;
+  '#totpForm': HTMLFormElement;
+  '#totpGo': HTMLButtonElement;
+  '#totpHint': HTMLElement;
+  '#totpManual': HTMLElement;
+  '#totpQr': HTMLImageElement;
+  '#totpSetupCancel': HTMLButtonElement;
+  '#totpSetupCode': HTMLInputElement;
+  '#totpSetupForm': HTMLFormElement;
+  '#totpSetupGo': HTMLButtonElement;
+  '#totpSetupHint': HTMLElement;
   '#updateBar': HTMLElement;
   '#updateLater': HTMLButtonElement;
   '#updateReload': HTMLButtonElement;

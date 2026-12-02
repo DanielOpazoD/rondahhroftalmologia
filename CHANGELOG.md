@@ -1,5 +1,12 @@
 # Cambios
 
+## 2.41.0 — 2026-12-02
+
+### Seguridad: doble autentificación obligatoria (Google Authenticator) y endurecimiento de cifrado (ADR 0017)
+- **Doble autentificación obligatoria (TOTP RFC 6238 / Google Authenticator):** todas las cuentas deben activar Google Authenticator escaneando un código QR local (SVG sin recursos externos) y guardar **8 códigos de respaldo** de un solo uso. El ingreso ocurre en dos pasos (sin entregar claves ni perfil antes de validar el segundo factor), con anti-reuso atómico, bloqueo tras 5 intentos fallidos, gestión desde **Ajustes → Google Authenticator** (regenerar respaldos o cambiar celular), **Restablecer 2FA** para administradores y reinicio de 2FA en `scripts/recover-admin.mjs`. Funciona también sin conexión antes de abrir la llave local del PC (`D`).
+- **Cuentas locales cifradas por usuario (`oft_cuentas_locales_v1`, v2):** RUT, nombre, rol, condición de administrador y secreto TOTP local ya no quedan legibles en `localStorage`; van cifrados con AES-256-GCM por usuario usando una llave derivada de su clave personal (migración automática desde `v1`).
+- **IDs opacos en el registro de accesos (`ficha.ver`):** el servidor recibe el id opaco `h_…` (HMAC con la clave del equipo) en lugar del hash `p_…` derivado del RUT; la vista de auditoría resuelve tanto los eventos nuevos como los históricos.
+
 ## 2.40.0 — 2026-11-18
 
 ### Seguridad: cuentas sin escrituras que se pisen

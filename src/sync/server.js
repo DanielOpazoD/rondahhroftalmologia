@@ -340,6 +340,7 @@ export function createSyncHandler({ store, tokenHash: tokenHashOpt, now = Date.n
       const a = await accounts.authenticate(req);
       if ('response' in a) return a.response;
       if (a.mustChange) return fail(403, 'debe_cambiar_clave', 'Primero cambia tu clave inicial.');
+      if (a.mustSetup2fa) return fail(403, 'debe_configurar_2fa', 'Primero activa la doble autentificación.');
       session = a;
     } else {
       const denied = await checkTeamToken(req, esp);

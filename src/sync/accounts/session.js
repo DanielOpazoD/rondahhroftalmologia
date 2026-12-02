@@ -9,7 +9,7 @@ import { safeEqual } from './secrets.js';
 
 /** @typedef {import('./store.js').Cuenta} Cuenta */
 /** @typedef {import('./store.js').Sesion} Sesion */
-/** @typedef {{user: Cuenta, sid: string, mustChange: boolean}} Autenticado */
+/** @typedef {{user: Cuenta, sid: string, mustChange: boolean, mustSetup2fa: boolean}} Autenticado */
 /** @typedef {import('./http.js').PeticionConSesion} PeticionConSesion */
 
 /**
@@ -40,7 +40,7 @@ export function createSessionActions({ db, keys, now }) {
     }
     if (ses.fin) return { ok: false, response: expired };
     if (t - ses.ultimo > 60_000) await db.putSession(p.s, { ...ses, ultimo: t });
-    return { ok: true, user, sid: p.s, mustChange: Boolean(user.debeCambiar) };
+    return { ok: true, user, sid: p.s, mustChange: Boolean(user.debeCambiar), mustSetup2fa: !user.totp };
   }
 
   /** @param {PeticionConSesion} p */
@@ -94,7 +94,12 @@ export function createSessionActions({ db, keys, now }) {
     await db.audit({ ev: 'sesion.clave', u: me.id, s: a.sid });
     // La sesión existe: authenticate acaba de leerla.
     const ses = /** @type {Sesion} */ (await db.getSession(a.sid));
-    return json(200, { token: keys.signToken({ u: me.id, s: a.sid, e: ses.exp, c: false }), exp: ses.exp });
+    const debeConfigurar2fa = !r.despues.totp;
+    return json(200, {
+      token: keys.signToken({ u: me.id, s: a.sid, e: ses.exp, c: false, m: debeConfigurar2fa }),
+      exp: ses.exp,
+      debeConfigurar2fa,
+    });
   }
 
   /** Eventos de lectura que informa la app (fichas vistas, PDF, exportaciones…). @param {PeticionConSesion} p */

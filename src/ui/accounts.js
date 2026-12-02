@@ -1,13 +1,8 @@
 /**
- * Cuentas de usuario: la INTERFAZ (ADR 0014). La lógica de la sesión (entrar,
- * crear la clave, renovar, salir, activar, registro de accesos) está en
- * sync/accountSession.js, sin pantalla; aquí solo:
- *   - la pantalla de ingreso (encima de todo, como el bloqueo) y la de crear la clave;
- *   - la tarjeta «Cuentas de usuario» de Ajustes (sesión, activar);
- *   - lo que cambia en la app al entrar (quién registra, médico por omisión).
- *
- * Mientras nadie active las cuentas, nada de esto se muestra y la app funciona
- * como siempre (contraseña del equipo). En el modo práctica no hay cuentas.
+ * Cuentas de usuario: la INTERFAZ (ADR 0014 y ADR 0017). La lógica de la
+ * sesión (entrar con RUT + clave + Google Authenticator, enrolamiento QR,
+ * códigos de respaldo, sin conexión, salir, activar, registro de accesos) está
+ * en sync/accountSession.js; aquí solo las pantallas y la tarjeta de Ajustes.
  */
 import { nameParts, personName } from '../core/names.js';
 import { profileNameFields, profileNameValues } from './patientFields.js';
@@ -17,6 +12,7 @@ import { rolLabel, makeMedico } from '../core/catalog.js';
 import { formatRut, rutKey } from '../core/format.js';
 import { blankRecord } from '../core/record.js';
 import { clock } from '../core/clock.js';
+import { qrSvgDataUri } from '../lib/qr.js';
 import { cryptoAvailable } from '../sync/crypto.js';
 import { createAccountsApi } from '../sync/accountsApi.js';
 import { createAccountSession, errorMessage } from '../sync/accountSession.js';
@@ -24,12 +20,32 @@ import { $, toast, nextFrame } from './dom.js';
 import { html, setHtml } from './html.js';
 import { addGuard, showGuarded } from './guard.js';
 import { openDialog } from './dialog.js';
-import { uiAlert, uiConfirm } from './modal.js';
+import { uiAlert, uiConfirm, uiCopy } from './modal.js';
 import { practiceUrl } from './practice.js';
 import { TOPICS } from './events.js';
 
 const SESSION_KEY = `${ESPECIALIDAD.prefijo}sesion_cuenta_v1`;
 const LOCK_MINUTES = [5, 10, 15, 30, 60];
+
+/** @typedef {'login' | 'change' | 'totp' | 'totpSetup' | 'totpCodes'} LoginStep */
+
+const STEP_TITLES = Object.freeze({
+  login: 'Ingresar',
+  change: 'Crea tu clave',
+  totp: 'Verificación en 2 pasos',
+  totpSetup: 'Activar Google Authenticator',
+  totpCodes: 'Códigos de respaldo',
+});
+
+/** Formatea 8 códigos de respaldo en 2 columnas fáciles de copiar o anotar. @param {string[]} codes */
+function formatBackupCodes(codes) {
+  const rows = [];
+  for (let i = 0; i < codes.length; i += 2) rows.push([codes[i], codes[i + 1]].filter(Boolean).join('   '));
+  return rows.join('\n');
+}
+
+/** Agrupa una clave Base32 de a 4 caracteres para escribirla a mano en Google Authenticator. @param {string} s */
+const formatSecret = (s) => (s.match(/.{1,4}/g) || [s]).join(' ');
 
 /** Sesión de la pestaña: sessionStorage (puede no estar disponible: entonces cada recarga pide ingresar). */
 const tabSession = {
@@ -61,7 +77,13 @@ export function createAccountsController(ctx, { vault } = {}) {
   const api = createAccountsApi();
   const ui = {
     showing: false,
-    step: /** @type {'login' | 'change'} */ ('login'),
+    step: /** @type {LoginStep} */ ('login'),
+    /** Modo reconfiguración desde Ajustes o reconexión (no recarga ni reemplaza el estado de la app). */
+    overlay: false,
+    /** Secreto Base32 mostrado durante el enrolamiento (para el botón «Copiar clave»). */
+    setupSecret: '',
+    /** Códigos de respaldo mostrados al activar 2FA (para el botón «Copiar códigos»). */
+    backupText: '',
     /** @type {(() => void)[]} */
     waiters: [],
     flushTimer: /** @type {ReturnType<typeof setTimeout> | undefined} */ (undefined),
@@ -77,6 +99,7 @@ export function createAccountsController(ctx, { vault } = {}) {
     online: () => navigator.onLine,
     hooks: {
       needLogin: (message) => show(message),
+      need2fa: (message) => show2faOverlay(message),
       changed: () => render(),
       renewed: () => ctx.sync?.schedule(),
     },
@@ -96,6 +119,9 @@ export function createAccountsController(ctx, { vault } = {}) {
 
   function focusStep() {
     if (ui.step === 'change') $('#pwNew').focus();
+    else if (ui.step === 'totp') $('#totpCode').focus();
+    else if (ui.step === 'totpSetup') $('#totpSetupCode').focus();
+    else if (ui.step === 'totpCodes') $('#totpCodesDone').focus();
     else if ($('#loginRut').value) $('#loginPass').focus();
     else $('#loginRut').focus();
   }
@@ -104,43 +130,117 @@ export function createAccountsController(ctx, { vault } = {}) {
   function show(message = '') {
     if (!usable()) return;
     ui.showing = true;
+    ui.overlay = false;
     root.classList.add('locked');
     setStep(ui.step === 'change' && session.pendingChange ? 'change' : 'login');
     $('#loginErr').textContent = message;
-    if (!$('#loginRut').value) {
-      const locals = Object.values(store.loadLocalAccounts());
-      if (locals.length === 1) $('#loginRut').value = formatRut(locals[0].rut);
-    }
+    if (!dlg.open) showGuarded(dlg);
+    focusStep();
+  }
+
+  /** Abre solo el paso 2FA (p. ej. al volver internet tras entrar sin conexión). @param {string} message */
+  function show2faOverlay(message) {
+    if (!usable() || ui.showing) return;
+    ui.showing = true;
+    ui.overlay = true;
+    setStep('totp');
+    $('#totpHint').textContent = message;
+    $('#totpCode').value = '';
     if (!dlg.open) showGuarded(dlg);
     focusStep();
   }
 
   function hide() {
     ui.showing = false;
+    ui.overlay = false;
+    ui.setupSecret = '';
+    ui.backupText = '';
     root.classList.remove('locked');
     if (dlg.open) dlg.close();
   }
 
-  /** @param {'login' | 'change'} step */
+  /** @param {LoginStep} step */
   function setStep(step) {
     ui.step = step;
     $('#loginForm').hidden = step !== 'login';
     $('#pwForm').hidden = step !== 'change';
+    $('#totpForm').hidden = step !== 'totp';
+    $('#totpSetupForm').hidden = step !== 'totpSetup';
+    $('#totpCodesForm').hidden = step !== 'totpCodes';
     $('#loginFirst').hidden = step !== 'login';
-    $('#loginTitle').textContent = step === 'change' ? 'Crea tu clave' : 'Ingresar';
+    $('#loginPractice').hidden = step !== 'login';
+    $('#loginTitle').textContent = STEP_TITLES[step];
     $('#loginErr').textContent = '';
   }
 
   /** @param {boolean} on @param {string} [label] */
   async function busy(on, label) {
-    for (const id of /** @type {const} */ (['#loginGo', '#pwGo'])) {
+    for (const id of /** @type {const} */ (['#loginGo', '#pwGo', '#totpGo', '#totpSetupGo'])) {
       const b = $(id);
       b.disabled = on;
-      if (on && label) b.dataset.label ||= b.textContent;
-      b.textContent = on && label ? label : b.dataset.label || b.textContent;
+      if (on && label) b.dataset.label ||= b.textContent || '';
+      b.textContent = on && label ? label : b.dataset.label || b.textContent || '';
       if (!on) delete b.dataset.label;
     }
-    if (on) await nextFrame(); // la derivación de la clave tarda ~0,3 s
+    if (on) await nextFrame();
+  }
+
+  /**
+   * Inicia el enrolamiento QR de Google Authenticator dentro del diálogo de ingreso.
+   * @param {{actual: string, codigo: string}} [reauth]
+   * @param {string} [hint]
+   */
+  async function beginTotpSetup(reauth, hint) {
+    const { secreto, uri } = await session.start2faSetup(reauth);
+    ui.setupSecret = secreto;
+    $('#totpSetupHint').textContent =
+      hint || 'Escanea este código QR con Google Authenticator (o ingresa la clave manual) y escribe el código de 6 dígitos.';
+    $('#totpQr').src = qrSvgDataUri(uri);
+    $('#totpManual').textContent = formatSecret(secreto);
+    $('#totpSetupCode').value = '';
+    $('#totpSetupCancel').hidden = !ui.overlay;
+    setStep('totpSetup');
+    focusStep();
+  }
+
+  /** Avisos tras completar el ingreso (modo sin conexión o pocos códigos de respaldo). @param {import('../sync/accountSession.js').ResultadoIngreso} r @param {boolean} wasOverlay */
+  function notifyAfterLogin(r, wasOverlay) {
+    if (!wasOverlay && r.status === 'offline') {
+      toast('Sin conexión: entraste con los datos de este PC. Se sincronizará al volver la conexión.', 5000);
+    } else if (r.status === 'ok' && r.respaldosRestantes !== undefined && r.respaldosRestantes <= 2) {
+      toast(`Quedan solo ${r.respaldosRestantes} códigos de respaldo 2FA. Regenera nuevos en Ajustes → Google Authenticator.`, 7000);
+    }
+  }
+
+  /** Maneja el resultado de `login` o `verify2fa`. @param {import('../sync/accountSession.js').ResultadoIngreso} r */
+  async function handleLoginResult(r) {
+    if (r.status === 'totp') {
+      $('#totpHint').textContent = r.offline
+        ? 'Sin conexión: ingresa el código de 6 dígitos de Google Authenticator para abrir este PC.'
+        : 'Ingresa el código de 6 dígitos de Google Authenticator (o un código de respaldo).';
+      $('#totpCode').value = '';
+      setStep('totp');
+      focusStep();
+      return;
+    }
+    if (r.status === 'change') {
+      $('#pwHint').textContent = r.weak
+        ? `Hola, ${r.nombre}. Tu clave no cumple las nuevas reglas de seguridad: crea una nueva.`
+        : `Hola, ${r.nombre}. Es tu primer ingreso: crea tu clave personal.`;
+      setStep('change');
+      focusStep();
+      return;
+    }
+    if (r.status === 'setup_2fa') {
+      await beginTotpSetup(
+        undefined,
+        `Hola, ${r.nombre}. Escanea este código QR con Google Authenticator (o ingresa la clave manual) y escribe el código de 6 dígitos.`,
+      );
+      return;
+    }
+    const wasOverlay = ui.overlay;
+    finish();
+    notifyAfterLogin(r, wasOverlay);
   }
 
   /** @param {SubmitEvent} e */
@@ -150,19 +250,27 @@ export function createAccountsController(ctx, { vault } = {}) {
     await busy(true, 'Verificando…');
     try {
       const r = await session.login($('#loginRut').value, $('#loginPass').value);
-      if (r.status === 'change') {
-        $('#pwHint').textContent = r.weak
-          ? `Hola, ${r.nombre}. Tu clave no cumple las nuevas reglas de seguridad: crea una nueva.`
-          : `Hola, ${r.nombre}. Es tu primer ingreso: crea tu clave personal.`;
-        setStep('change');
-        focusStep();
-        return;
-      }
-      finish();
-      if (r.status === 'offline') toast('Sin conexión: entraste con los datos de este PC. Se sincronizará al volver la conexión.', 5000);
+      await handleLoginResult(r);
     } catch (x) {
       $('#loginErr').textContent = errorMessage(x);
       $('#loginPass').select();
+    } finally {
+      await busy(false);
+    }
+  }
+
+  /** @param {SubmitEvent} e */
+  async function submitTotp(e) {
+    e.preventDefault();
+    $('#loginErr').textContent = '';
+    await busy(true, 'Verificando…');
+    try {
+      const r = await session.verify2fa($('#totpCode').value);
+      await handleLoginResult(r);
+    } catch (x) {
+      if (!session.pending2fa) setStep('login');
+      $('#loginErr').textContent = errorMessage(x);
+      if (ui.step === 'totp') $('#totpCode').select();
     } finally {
       await busy(false);
     }
@@ -178,9 +286,14 @@ export function createAccountsController(ctx, { vault } = {}) {
     $('#loginErr').textContent = '';
     await busy(true, 'Guardando…');
     try {
-      await session.changePassword(p1);
+      const r = await session.changePassword(p1);
       $('#pwNew').value = '';
       $('#pwNew2').value = '';
+      if (r.status === 'setup_2fa') {
+        toast('Clave guardada. Ahora activa Google Authenticator.', 4000);
+        await beginTotpSetup();
+        return;
+      }
       finish();
       toast('Clave guardada. Desde ahora entras con tu clave nueva.', 4000);
     } catch (x) {
@@ -188,6 +301,39 @@ export function createAccountsController(ctx, { vault } = {}) {
     } finally {
       await busy(false);
     }
+  }
+
+  /** @param {SubmitEvent} e */
+  async function submitTotpSetup(e) {
+    e.preventDefault();
+    $('#loginErr').textContent = '';
+    await busy(true, 'Activando…');
+    try {
+      const { respaldos } = await session.confirm2faSetup($('#totpSetupCode').value);
+      ui.backupText = formatBackupCodes(respaldos);
+      $('#totpCodesList').textContent = ui.backupText;
+      $('#totpCodesDone').textContent = ui.overlay ? 'Ya los guardé, cerrar' : 'Ya los guardé, entrar';
+      setStep('totpCodes');
+      focusStep();
+    } catch (x) {
+      $('#loginErr').textContent = errorMessage(x);
+      $('#totpSetupCode').select();
+    } finally {
+      await busy(false);
+    }
+  }
+
+  /** @param {SubmitEvent} e */
+  function submitTotpCodes(e) {
+    e.preventDefault();
+    const wasOverlay = ui.overlay;
+    if (wasOverlay) {
+      hide();
+      toast('Google Authenticator actualizado', 4000);
+      return;
+    }
+    finish();
+    toast('Google Authenticator activado.', 4000);
   }
 
   /** Sesión lista: se cierra la pantalla y la app sigue con esta cuenta. */
@@ -215,8 +361,6 @@ export function createAccountsController(ctx, { vault } = {}) {
     ctx.emit(TOPICS.CUENTA);
     render();
     ctx.lock?.render();
-    // Una sola identidad: la persona de la cuenta queda (o se actualiza) en la lista de
-    // profesionales del formulario (campo Médico), que se comparte con los demás PC.
     setTimeout(() => syncProfile(u), 0);
   }
 
@@ -243,7 +387,7 @@ export function createAccountsController(ctx, { vault } = {}) {
   async function logout(motivo = 'salir') {
     ctx.flushAutosave?.();
     await session.logout(motivo);
-    setTimeout(() => location.reload(), 150); // deja terminar de escribir lo pendiente
+    setTimeout(() => location.reload(), 150);
   }
 
   /* ------------------------------------------------ registro de accesos */
@@ -288,7 +432,7 @@ export function createAccountsController(ctx, { vault } = {}) {
   async function confirmActivate(p) {
     const ok = await uiConfirm({
       title: 'Activar cuentas de usuario',
-      message: `Desde ahora, en todos los PC se entrará con RUT y clave, y la contraseña del equipo dejará de servir para sincronizar.\n\nTu cuenta de administrador: ${formatRut(p.rut)}. Tu clave inicial es tu RUT sin dígito verificador (${rutBody(p.rut)}); al entrar te pedirá crear una propia.\n\nGuarda la contraseña del equipo: sigue siendo la llave de respaldo de los datos.`,
+      message: `Desde ahora, en todos los PC se entrará con RUT, clave y Google Authenticator, y la contraseña del equipo dejará de servir para sincronizar.\n\nTu cuenta de administrador: ${formatRut(p.rut)}. Tu clave inicial es tu RUT sin dígito verificador (${rutBody(p.rut)}); al entrar te pedirá crear tu clave y escanear el código QR.\n\nGuarda la contraseña del equipo: sigue siendo la llave de respaldo de los datos.`,
       tone: 'warn',
       okLabel: 'Activar',
     });
@@ -302,7 +446,7 @@ export function createAccountsController(ctx, { vault } = {}) {
     }
   }
 
-  /* ---------------------------------------------------- cambiar mi clave */
+  /* ---------------------------------------- cambiar clave y gestionar 2FA */
 
   function changeMyPassword() {
     if (!session.token()) return toast('Necesitas conexión para cambiar la clave.', 4000);
@@ -331,19 +475,71 @@ export function createAccountsController(ctx, { vault } = {}) {
     });
   }
 
+  /** Desde Ajustes: regenerar códigos de respaldo o cambiar celular (nuevo QR). */
+  function manage2fa() {
+    if (!session.token()) return toast('Necesitas conexión para administrar Google Authenticator.', 4000);
+    openDialog({
+      title: 'Google Authenticator (2FA)',
+      okLabel: 'Continuar',
+      fields: [
+        {
+          id: 'accion',
+          label: '¿Qué quieres hacer?',
+          value: 'respaldos',
+          options: [
+            { value: 'respaldos', label: 'Generar 8 códigos de respaldo nuevos (invalida los anteriores)' },
+            { value: 'qr', label: 'Cambiar celular (generar un nuevo código QR)' },
+          ],
+        },
+        { id: 'actual', label: 'Tu clave actual', type: 'password' },
+        { id: 'codigo', label: 'Código actual de Google Authenticator', placeholder: '123 456' },
+      ],
+      onSave: ({ accion, actual, codigo }) => {
+        if (!actual) return 'Escribe tu clave actual.';
+        if (!codigo.trim()) return 'Escribe el código actual de Google Authenticator.';
+        setTimeout(/** @returns {undefined} */ () => void runManage2fa(accion, actual, codigo), 0);
+        return null;
+      },
+    });
+  }
+
+  /** @param {string} accion @param {string} actual @param {string} codigo */
+  async function runManage2fa(accion, actual, codigo) {
+    try {
+      if (accion === 'respaldos') {
+        const { respaldos } = await session.regenerateBackupCodes(actual, codigo);
+        await uiCopy({
+          title: 'Nuevos códigos de respaldo',
+          message: 'Guárdalos en un lugar seguro. Los códigos anteriores dejaron de servir. No se volverán a mostrar.',
+          copyText: formatBackupCodes(respaldos),
+        });
+        return;
+      }
+      ui.showing = true;
+      ui.overlay = true;
+      await beginTotpSetup({ actual, codigo });
+      if (!dlg.open) showGuarded(dlg);
+      focusStep();
+    } catch (e) {
+      ui.showing = false;
+      ui.overlay = false;
+      uiAlert({ title: 'No se pudo continuar', message: errorMessage(e), tone: 'danger' });
+    }
+  }
+
   /* ------------------------------------------------------------ Ajustes */
 
-  /** ¿Se ofrece activar las cuentas? (servidor sin activar y PC con la contraseña del equipo) */
   function canActivate() {
     const cfg = store.loadSyncConfig();
     return usable() && !session.on && ui.serverOn === false && Boolean(cfg?.token) && cfg?.mode !== 'cuenta';
   }
 
-  /** Quién está en la sesión: nombre, RUT, profesión y estado. @param {NonNullable<typeof session.user>} u */
+  /** Quién está en la sesión: nombre, RUT, profesión y estado 2FA. @param {NonNullable<typeof session.user>} u */
   function renderWho(u) {
+    const low = u.respaldosRestantes !== undefined && u.respaldosRestantes <= 2;
     setHtml(
       $('#acctWho'),
-      html`Sesión de <b>${u.nombre}</b> (${formatRut(u.rut)}) · ${rolLabel(u.rol)}${u.admin ? ' · Administrador/a' : ''}${u.offline ? html` · <span class="state pend">sin conexión</span>` : ''}`,
+      html`Sesión de <b>${u.nombre}</b> (${formatRut(u.rut)}) · ${rolLabel(u.rol)}${u.admin ? ' · Administrador/a' : ''} · 2FA activo${low ? html` · <span class="state pend">${u.respaldosRestantes} respaldos</span>` : ''}${u.offline ? html` · <span class="state pend">sin conexión</span>` : ''}`,
     );
   }
 
@@ -363,17 +559,44 @@ export function createAccountsController(ctx, { vault } = {}) {
     }
   }
 
+  /** @param {string} text @param {string} okMsg */
+  async function copyText(text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg);
+    } catch {
+      toast('Selecciona el texto para copiarlo.');
+    }
+  }
+
   function init() {
-    $('#pwRules').textContent = PASSWORD_RULES; // una sola fuente para la regla
+    $('#pwRules').textContent = PASSWORD_RULES;
     setHtml($('#acctLockMin'), html`${LOCK_MINUTES.map((m) => html`<option value="${m}">${m} min sin uso</option>`)}`);
     $('#acctLockMin').addEventListener('change', (/** @type {Event} */ e) =>
       ctx.persist(() => store.saveSessionLockMinutes(Number(/** @type {HTMLSelectElement} */ (e.target).value))),
     );
     $('#acctActivateBtn').addEventListener('click', activate);
     $('#acctPass').addEventListener('click', changeMyPassword);
+    $('#acct2fa').addEventListener('click', manage2fa);
     $('#acctLogout').addEventListener('click', /** @returns {undefined} */ () => void logout('salir'));
     $('#loginForm').addEventListener('submit', submitLogin);
     $('#pwForm').addEventListener('submit', submitChange);
+    $('#totpForm').addEventListener('submit', submitTotp);
+    $('#totpBack').addEventListener('click', () => {
+      session.cancelPending2fa();
+      if (ui.overlay) hide();
+      else {
+        setStep('login');
+        focusStep();
+      }
+    });
+    $('#totpSetupForm').addEventListener('submit', submitTotpSetup);
+    $('#totpSetupCancel').addEventListener('click', () => {
+      if (ui.overlay) hide();
+    });
+    $('#totpCodesForm').addEventListener('submit', submitTotpCodes);
+    $('#totpCopyKey').addEventListener('click', /** @returns {undefined} */ () => void copyText(ui.setupSecret, 'Clave copiada'));
+    $('#totpCopyCodes').addEventListener('click', /** @returns {undefined} */ () => void copyText(ui.backupText, 'Códigos copiados'));
     $('#loginPractice').addEventListener('click', () => location.assign(practiceUrl(true)));
     window.addEventListener('online', /** @returns {undefined} */ () => void session.ensureToken().then(() => ctx.sync?.schedule()));
     setInterval(/** @returns {undefined} */ () => void session.flushEvents(), 60_000);
@@ -386,7 +609,6 @@ export function createAccountsController(ctx, { vault } = {}) {
     if (session.restore()) applyUser();
     else if (session.on) show();
     render();
-    // Pregunta al servidor si las cuentas están activadas (un PC nuevo o con la contraseña del equipo).
     void api
       .estado()
       .then(({ activas }) => {
@@ -410,17 +632,13 @@ export function createAccountsController(ctx, { vault } = {}) {
     requireToken: session.requireToken,
     verifyPassword: session.verifyPassword,
     flushEvents: session.flushEvents,
-    /** El servidor rechazó la sesión: se pide entrar si hace falta. @param {string} code */
     onAuthError: (code) => usable() && session.handleAuthError(code),
-    /** ¿Este PC trabaja con cuentas de usuario? */
     get active() {
       return usable() && session.on;
     },
-    /** Persona en la sesión (null si no hay cuentas o aún no entra). */
     get user() {
       return session.user;
     },
-    /** Ejecuta `fn` cuando haya sesión (de inmediato si no se usan cuentas o ya hay). @param {() => void} fn */
     whenReady(fn) {
       if (!usable() || !session.on || session.user) fn();
       else ui.waiters.push(fn);

@@ -13,6 +13,12 @@ import { cleanRut, isValidRut, rutKey } from './format.js';
 
 /** Horas que dura la clave inicial sin usarse. */
 export const INITIAL_PASSWORD_HOURS = 24;
+/** Minutos que dura un desafío de segundo factor (2FA) al iniciar sesión. */
+export const CHALLENGE_MS = 5 * 60_000;
+/** Minutos que dura una configuración pendiente de Google Authenticator. */
+export const TOTP_PENDING_MS = 15 * 60_000;
+const BACKUP_CODE_COUNT = 8;
+const BACKUP_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const PASSWORD_MIN = 8;
 /** Las reglas de la clave, como se muestran al crearla. */
 export const PASSWORD_RULES = 'Al menos 8 caracteres, con una mayúscula, un número y un símbolo (por ejemplo ! ? # . -).';
@@ -86,4 +92,37 @@ export function loginState(u, now) {
   if (u.bloqueadaHasta && u.bloqueadaHasta > now) return 'bloqueada';
   if (u.debeCambiar && u.tempExpira && u.tempExpira < now) return 'clave_inicial_vencida';
   return 'ok';
+}
+
+/**
+ * ¿Tiene formato de código TOTP de 6 dígitos (admite espacios o guiones)?
+ * @param {unknown} v
+ */
+export function isTotpCode(v) {
+  return typeof v === 'string' && /^\d{6}$/.test(v.replace(/[\s-]/g, ''));
+}
+
+/**
+ * Normaliza un código de respaldo (8 caracteres Crockford Base32 sin I/L/O/U),
+ * o devuelve '' si no tiene esa forma.
+ * @param {unknown} v
+ */
+export function normalizeBackupCode(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.toUpperCase().replace(/[\s-]/g, '');
+  return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(s) ? s : '';
+}
+
+/**
+ * Genera 8 códigos de respaldo de un solo uso (formato `XXXX-XXXX`, 40 bits cada uno).
+ * @param {(n: number) => Uint8Array} [rng]
+ */
+export function generateBackupCodes(rng = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n))) {
+  /** @type {string[]} */
+  const codes = [];
+  for (let i = 0; i < BACKUP_CODE_COUNT; i++) {
+    const chars = Array.from(rng(8), (b) => BACKUP_ALPHABET[b & 31]).join('');
+    codes.push(`${chars.slice(0, 4)}-${chars.slice(4)}`);
+  }
+  return codes;
 }

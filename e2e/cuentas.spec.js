@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.js';
 import { openApp, tab, activateSync, syncNow, fillPatient, save, ajustes } from './helpers.js';
+import { totpAt } from '../src/lib/totp.js';
 
 const RUT = '17.752.753-K';
 const NOMBRE = 'Dra. Admin Prueba';
@@ -10,6 +11,31 @@ async function login(page, rut, pass) {
   await page.locator('#loginRut').fill(rut);
   await page.locator('#loginPass').fill(pass);
   await page.locator('#loginGo').click();
+}
+
+/** Completa el enrolamiento obligatorio de Google Authenticator (QR + 6 dígitos + códigos de respaldo). */
+async function completeTotpEnrollment(page) {
+  await expect(page.locator('#totpSetupForm')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#totpQr')).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
+  const rawKey = (await page.locator('#totpManual').textContent()) || '';
+  const secret = rawKey.replace(/\s+/g, '');
+  expect(secret).toMatch(/^[A-Z2-7]{32}$/);
+  await page.locator('#totpSetupCode').fill(totpAt(secret, Date.now()));
+  await page.locator('#totpSetupGo').click();
+  await expect(page.locator('#totpCodesForm')).toBeVisible({ timeout: 20_000 });
+  const codesText = (await page.locator('#totpCodesList').textContent()) || '';
+  const backups = codesText.match(/[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}/g) || [];
+  expect(backups).toHaveLength(8);
+  await page.locator('#totpCodesDone').click();
+  await expect(page.locator('#loginDlg')).toBeHidden();
+  return { secret, backups };
+}
+
+/** Completa el paso 2 de ingreso (código de 6 dígitos o código de respaldo). */
+async function submitTotp(page, code) {
+  await expect(page.locator('#totpForm')).toBeVisible({ timeout: 20_000 });
+  await page.locator('#totpCode').fill(code);
+  await page.locator('#totpGo').click();
 }
 
 /** Activa las cuentas desde Ajustes (PC con la contraseña del equipo): primer administrador. */
@@ -56,7 +82,7 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await A.locator('#pwNew').fill('Ojo#2026');
   await A.locator('#pwNew2').fill('Ojo#2026');
   await A.locator('#pwGo').click();
-  await expect(A.locator('#loginDlg')).toBeHidden();
+  const { secret, backups } = await completeTotpEnrollment(A);
   await expect(A.locator('#userChip')).toContainText(NOMBRE);
   await expect(A.locator('#syncBadge')).toHaveText('Sincronizado', { timeout: 20_000 });
   // Una sola identidad: la cuenta aparece sola entre los profesionales del formulario.
@@ -72,27 +98,29 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await expect(A.locator('#histList')).toContainText(NOMBRE);
   await syncNow(A);
 
-  // B (con la contraseña del equipo) ya no puede sincronizar: se le pide entrar.
+  // B (con la contraseña del equipo) ya no puede sincronizar: se le pide entrar (con 2FA).
   await ajustes(B, 'Este equipo');
   await B.locator('#syncNowBtn').click();
   await expect(B.locator('#loginDlg')).toBeVisible({ timeout: 20_000 });
   await login(B, RUT, 'Ojo#2026');
+  await submitTotp(B, totpAt(secret, Date.now() + 30_000));
   await expect(B.locator('#loginDlg')).toBeHidden();
   await syncNow(B);
   await tab(B, 'Pacientes');
   await expect(B.locator('#regList')).toContainText('Paciente Con Cuenta');
 
-  // C, un PC nuevo: el servidor dice que hay cuentas, así que pide entrar.
+  // C, un PC nuevo: el servidor dice que hay cuentas, así que pide entrar (clave + 2FA).
   await C.goto('/');
   await login(C, RUT, 'Mala123');
   await expect(C.locator('#loginErr')).toContainText('incorrectos');
   await C.locator('#loginPass').fill('Ojo#2026');
   await C.locator('#loginGo').click();
+  await submitTotp(C, backups[0]);
   await expect(C.locator('#loginDlg')).toBeHidden();
   await syncNow(C);
   await tab(C, 'Pacientes');
   await expect(C.locator('#regList')).toContainText('Paciente Antes De Cuentas');
-  // Los datos de este PC quedaron cifrados con la clave personal (ADR 0016): en el disco no se leen.
+  // Los datos de este PC (y cuentas locales v2) quedaron cifrados con la clave personal (ADR 0016 y ADR 0017).
   const disk = await C.evaluate(async () => {
     const keys = Object.keys(localStorage);
     const db = await new Promise((ok) => (indexedDB.open('hhr-rondas-oftalmologia').onsuccess = (e) => ok(e.target.result)));
@@ -102,19 +130,24 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
     return {
       pcKey: keys.some((k) => k.endsWith('llave_pc_v1')),
       sync: localStorage.getItem(keys.find((k) => k.endsWith('sync_v1'))),
+      localAccounts: localStorage.getItem(keys.find((k) => k.endsWith('cuentas_locales_v1'))),
       docs: JSON.stringify(docs),
     };
   });
   expect(disk.pcKey).toBe(true);
   expect(disk.sync).toMatch(/^enc1:/);
+  expect(disk.localAccounts).toContain('"v":2');
+  expect(disk.localAccounts).not.toContain('17752753');
+  expect(disk.localAccounts).not.toContain('Admin Prueba');
+  expect(disk.localAccounts).not.toContain(secret);
   expect(disk.docs).not.toContain('Paciente Antes De Cuentas');
   expect(disk.docs).toContain('"ct"'); // hay atenciones guardadas, cifradas
-  // Recargar pide la clave (la llave del PC no se guarda en ningún lado); al entrar, vuelven los datos.
+  // Recargar pide la clave y 2FA (la llave del PC no se guarda en ningún lado); al entrar, vuelven los datos.
   await C.reload();
   await expect(C.locator('#loginDlg')).toBeVisible();
   await expect(C.locator('#regList')).not.toContainText('Paciente Antes De Cuentas');
-  await C.locator('#loginPass').fill('Ojo#2026');
-  await C.locator('#loginGo').click();
+  await login(C, RUT, 'Ojo#2026');
+  await submitTotp(C, backups[1]);
   await expect(C.locator('#loginDlg')).toBeHidden();
   await expect(C.locator('#userChip')).toContainText(NOMBRE);
   await tab(C, 'Pacientes');
@@ -131,21 +164,24 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await C.locator('#lockGo').click();
   await expect(C.locator('#lockDlg')).toBeHidden();
 
-  // Cerrar sesión y entrar SIN conexión con lo guardado en este PC.
+  // Cerrar sesión y entrar SIN conexión con clave + Google Authenticator local.
   await C.locator('#userChip').click();
   await C.getByRole('menuitem', { name: 'Cerrar sesión' }).click();
   await expect(C.locator('#loginDlg')).toBeVisible();
   await cc.setOffline(true);
   await login(C, RUT, 'Ojo#2026');
+  await submitTotp(C, totpAt(secret, Date.now()));
   await expect(C.locator('#loginDlg')).toBeHidden();
   await expect(C.locator('#toast')).toContainText('Sin conexión');
-  // Al volver la conexión, sincroniza sin volver a pedir la clave.
+  // Al volver la conexión, pide el código 2FA para reconectar y sincronizar.
   await cc.setOffline(false);
+  await submitTotp(C, backups[2]);
+  await expect(C.locator('#loginDlg')).toBeHidden();
   await syncNow(C);
   await Promise.all([ca.close(), cb.close(), cc.close()]);
 });
 
-/** PC con las cuentas activadas y el administrador ya con su clave. */
+/** PC con las cuentas activadas y el administrador ya con su clave y 2FA. */
 async function adminReady(page) {
   await openApp(page);
   await activateSync(page);
@@ -154,7 +190,7 @@ async function adminReady(page) {
   await page.locator('#pwNew').fill('Ojo#2026');
   await page.locator('#pwNew2').fill('Ojo#2026');
   await page.locator('#pwGo').click();
-  await expect(page.locator('#loginDlg')).toBeHidden();
+  return completeTotpEnrollment(page);
 }
 
 test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre queda un administrador', async ({ browser }) => {
@@ -184,13 +220,13 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   await expect(A.locator('#dlgErr')).toHaveText('Ya existe una cuenta con ese RUT.');
   await A.locator('#dlg').getByRole('button', { name: 'Cancelar' }).click();
 
-  // Ana entra en otro PC y crea su clave; no ve la administración de usuarios.
+  // Ana entra en otro PC, crea su clave y activa Google Authenticator; no ve la administración de usuarios.
   await B.goto('/');
   await login(B, '11.111.111-1', '11111111');
   await B.locator('#pwNew').fill('Admis#01');
   await B.locator('#pwNew2').fill('Admis#01');
   await B.locator('#pwGo').click();
-  await expect(B.locator('#loginDlg')).toBeHidden();
+  const anaMfa = await completeTotpEnrollment(B);
   await expect(B.locator('#userChip')).toContainText('Ana Admisión');
   await tab(B, 'Ajustes');
   await expect(B.locator('#usersCard')).toBeHidden();
@@ -211,14 +247,18 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   await B.locator('#syncNowBtn').click();
   await expect(B.locator('#loginDlg')).toBeVisible({ timeout: 20_000 });
   await expect(B.locator('#loginErr')).toContainText('desactivada');
-  // Reactivar y restablecer: vuelve a entrar con la clave inicial.
+  // Reactivar, restablecer clave y restablecer 2FA: vuelve a entrar con la clave inicial y re-enrola QR.
   await ana.getByRole('button', { name: 'Reactivar' }).click();
   await expect(ana).not.toContainText('Desactivada', { timeout: 20_000 });
-  await ana.getByRole('button', { name: /Restablecer/ }).click();
+  await ana.getByRole('button', { name: 'Restablecer 2FA' }).click();
+  await A.locator('#msgDlg').getByRole('button', { name: 'Restablecer 2FA' }).click();
+  await expect(ana).toContainText('Sin 2FA', { timeout: 20_000 });
+  await ana.getByRole('button', { name: /Restablecer la clave/ }).click();
   await A.locator('#msgDlg').getByRole('button', { name: 'Restablecer' }).click();
   await expect(ana).toContainText('Clave inicial', { timeout: 20_000 });
   await login(B, '11.111.111-1', '11111111');
   await expect(B.locator('#pwForm')).toBeVisible();
+  expect(anaMfa.backups).toHaveLength(8);
   await Promise.all([ca.close(), cb.close()]);
 });
 
@@ -251,7 +291,7 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await B.locator('#pwNew').fill('Admis#01');
   await B.locator('#pwNew2').fill('Admis#01');
   await B.locator('#pwGo').click();
-  await expect(B.locator('#loginDlg')).toBeHidden();
+  await completeTotpEnrollment(B);
   await syncNow(B);
   // Ve la atención, en solo lectura.
   await tab(B, 'Pacientes');

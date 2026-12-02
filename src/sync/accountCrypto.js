@@ -14,6 +14,7 @@
  * El perfil de la cuenta (nombre, RUT, profesión) va cifrado con `K`.
  */
 import { nameParts, personName } from '../core/names.js';
+import { accountRut } from '../core/accounts.js';
 import { utf8, toHex, hmacSha256 } from '../lib/sha256.js';
 import { bytesToB64, b64ToBytes, encryptPayload, decryptPayload, DecryptError, isObject } from './crypto.js';
 
@@ -125,4 +126,60 @@ export async function credentialsFor({ password, teamKeyB64, uid, complemento, i
   const s = await deriveAccountSecrets(password, sal, iterations);
   const envuelta = await wrapTeamKey(teamKeyB64, { envoltura: s.envoltura, complemento, uid });
   return { sal, iter: iterations, acceso: s.acceso, envuelta, local: s.local };
+}
+
+/** @param {string} hex */
+const fromHex = (hex) => Uint8Array.from(hex.match(/../g) || [], (h) => parseInt(h, 16));
+
+/**
+ * Huella del RUT para ubicar una cuenta en `oft_cuentas_locales_v1` sin
+ * guardar el RUT en texto plano (salada con la sal aleatoria de esa cuenta).
+ * @param {string} salB64 @param {unknown} rut
+ */
+export function localRutHash(salB64, rut) {
+  return toHex(hmacSha256(b64ToBytes(salB64), `local-rut:${accountRut(rut)}`)).slice(0, 40);
+}
+
+/** Llave AES-GCM derivada del valor `local` de una cuenta (cifra sus datos locales y su secreto TOTP). @param {string} localHex */
+function localDataKey(localHex) {
+  return globalThis.crypto.subtle.importKey(
+    'raw',
+    /** @type {BufferSource} */ (hmacSha256(fromHex(localHex), 'hhr-local-datos-v2')),
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+/**
+ * @typedef {PerfilCuenta & {rol: string, admin: boolean, totpSecreto?: string}} DatosCuentaLocal
+ *   Datos sensibles guardados en el PC para entrar sin conexión (cifrados con la clave personal).
+ */
+
+/**
+ * Cifra los datos locales de una cuenta (RUT, nombre, rol, admin y secreto TOTP)
+ * con una llave derivada de su clave personal (aislamiento por usuario en PC compartidos).
+ * @param {string} uid @param {string} localHex @param {DatosCuentaLocal} data
+ * @returns {Promise<{iv: string, ct: string}>}
+ */
+export async function encryptLocalAccountData(uid, localHex, data) {
+  return encryptPayload(await localDataKey(localHex), `cuenta-local:${uid}`, 2, { ...data, nombre: personName(data) });
+}
+
+/**
+ * Descifra los datos locales de una cuenta; lanza DecryptError si la clave personal no coincide.
+ * @param {string} uid @param {string} localHex @param {{iv: string, ct: string}} sealed
+ * @returns {Promise<DatosCuentaLocal>}
+ */
+export async function decryptLocalAccountData(uid, localHex, sealed) {
+  const d = await decryptPayload(await localDataKey(localHex), `cuenta-local:${uid}`, 2, sealed);
+  if (!isObject(d)) throw new DecryptError('Datos locales de la cuenta inválidos');
+  return {
+    nombre: personName(d),
+    ...nameParts(d),
+    rut: String(d.rut || ''),
+    rol: String(d.rol || ''),
+    admin: d.admin === true,
+    ...(typeof d.totpSecreto === 'string' && d.totpSecreto ? { totpSecreto: d.totpSecreto } : {}),
+  };
 }

@@ -2,7 +2,7 @@
 
 > Generado por `npm run deps -- --write` (scripts/deps.mjs). La prueba `tests/deps.test.js` falla si aparece un ciclo, una dependencia entre capas no permitida o un paquete externo sin documentar.
 
-Estado: **0 ciclos**, **0 dependencias no permitidas**, 135 módulos.
+Estado: **0 ciclos**, **0 dependencias no permitidas**, 138 módulos.
 
 ## Capas y qué puede usar cada una
 
@@ -44,15 +44,15 @@ flowchart TD
   storage -->|1| lib
   storage -->|1| specialties
   sync -->|1| config
-  sync -->|10| core
-  sync -->|9| lib
+  sync -->|12| core
+  sync -->|11| lib
   ui -->|3| app
   ui -->|16| config
   ui -->|94| core
-  ui -->|3| lib
+  ui -->|4| lib
   ui -->|15| specialties
   ui -->|1| storage
-  ui -->|12| sync
+  ui -->|13| sync
 ```
 
 ## Paquetes externos
@@ -77,9 +77,9 @@ Para cada módulo: cuántos módulos usa (→) y cuántos lo usan (←).
 
 `main.js` →36 ←0
 
-### lib/ (4)
+### lib/ (6)
 
-`lib/async.js` →0 ←2 · `lib/sha256.js` →0 ←13 · `lib/xlsx.js` →1 ←7 · `lib/zip.js` →0 ←3
+`lib/async.js` →0 ←2 · `lib/qr.js` →1 ←1 · `lib/sha256.js` →0 ←15 · `lib/totp.js` →1 ←2 · `lib/xlsx.js` →1 ←7 · `lib/zip.js` →0 ←3
 
 ### config/ (2)
 
@@ -91,7 +91,7 @@ Para cada módulo: cuántos módulos usa (→) y cuántos lo usan (←).
 
 ### core/ (29)
 
-`core/accessLog.js` →0 ←1 · `core/accounts.js` →1 ←8 · `core/attachments.js` →3 ←7 · `core/audit.js` →2 ←8 · `core/backup.js` →10 ←1 · `core/catalog.js` →6 ←9 · `core/clinicalForms.js` →1 ←5 · `core/clock.js` →0 ←11 · `core/compat.js` →0 ←3 · `core/demo.js` →4 ←1 · `core/errlog.js` →1 ←1 · `core/estadistica.js` →1 ←3 · `core/fields.js` →1 ←3 · `core/format.js` →0 ←44 · `core/ges.js` →3 ←3 · `core/guards.js` →0 ←8 · `core/ipd.js` →5 ←1 · `core/merge.js` →6 ←6 · `core/migrations.js` →2 ←4 · `core/names.js` →0 ←19 · `core/patient.js` →5 ←13 · `core/pdfAnexos.js` →1 ←1 · `core/pdfTexto.js` →1 ←2 · `core/permissions.js` →0 ←3 · `core/pin.js` →2 ←1 · `core/pseudonym.js` →3 ←5 · `core/receta.js` →4 ←1 · `core/record.js` →6 ←21 · `core/serverBackup.js` →1 ←1
+`core/accessLog.js` →0 ←1 · `core/accounts.js` →1 ←10 · `core/attachments.js` →3 ←7 · `core/audit.js` →2 ←8 · `core/backup.js` →10 ←1 · `core/catalog.js` →6 ←9 · `core/clinicalForms.js` →1 ←5 · `core/clock.js` →0 ←11 · `core/compat.js` →0 ←3 · `core/demo.js` →4 ←1 · `core/errlog.js` →1 ←1 · `core/estadistica.js` →1 ←3 · `core/fields.js` →1 ←3 · `core/format.js` →0 ←44 · `core/ges.js` →3 ←3 · `core/guards.js` →0 ←8 · `core/ipd.js` →5 ←1 · `core/merge.js` →6 ←6 · `core/migrations.js` →2 ←4 · `core/names.js` →0 ←19 · `core/patient.js` →5 ←13 · `core/pdfAnexos.js` →1 ←1 · `core/pdfTexto.js` →1 ←2 · `core/permissions.js` →0 ←3 · `core/pin.js` →2 ←1 · `core/pseudonym.js` →3 ←5 · `core/receta.js` →4 ←1 · `core/record.js` →6 ←21 · `core/serverBackup.js` →1 ←1
 
 ### app/ (2)
 
@@ -101,11 +101,11 @@ Para cada módulo: cuántos módulos usa (→) y cuántos lo usan (←).
 
 `storage/backends.js` →0 ←2 · `storage/pcVault.js` →2 ←1 · `storage/repo.js` →7 ←1 · `storage/sealed.js` →2 ←2 · `storage/store.js` →3 ←2
 
-### sync/ (18)
+### sync/ (19)
 
-`sync/accountCrypto.js` →3 ←3 · `sync/accounts.js` →8 ←0 · `sync/accounts/admin.js` →4 ←1 · `sync/accounts/http.js` →1 ←4 · `sync/accounts/login.js` →7 ←1 · `sync/accounts/secrets.js` →4 ←3 · `sync/accounts/session.js` →3 ←1 · `sync/accounts/store.js` →1 ←3 · `sync/accounts/validate.js` →3 ←5 · `sync/accountsApi.js` →1 ←3 · `sync/accountSession.js` →6 ←1 · `sync/attachments.js` →3 ←1 · `sync/attempts.js` →1 ←3 · `sync/backup.js` →1 ←1 · `sync/client.js` →3 ←3 · `sync/crypto.js` →1 ←12 · `sync/protocol.js` →1 ←4 · `sync/server.js` →6 ←0
+`sync/accountCrypto.js` →4 ←3 · `sync/accounts.js` →9 ←0 · `sync/accounts/admin.js` →4 ←1 · `sync/accounts/http.js` →1 ←5 · `sync/accounts/login.js` →7 ←1 · `sync/accounts/secrets.js` →4 ←4 · `sync/accounts/session.js` →3 ←1 · `sync/accounts/store.js` →1 ←3 · `sync/accounts/totp.js` →5 ←1 · `sync/accounts/validate.js` →3 ←6 · `sync/accountsApi.js` →1 ←3 · `sync/accountSession.js` →7 ←1 · `sync/attachments.js` →3 ←1 · `sync/attempts.js` →1 ←3 · `sync/backup.js` →1 ←1 · `sync/client.js` →3 ←4 · `sync/crypto.js` →1 ←12 · `sync/protocol.js` →1 ←4 · `sync/server.js` →6 ←0
 
 ### ui/ (46)
 
-`ui/accounts.js` →18 ←1 · `ui/actions/attachments.js` →7 ←1 · `ui/actions/attention.js` →12 ←2 · `ui/actions/catalogs.js` →6 ←1 · `ui/actions/forms.js` →16 ←1 · `ui/actions/outputs.js` →9 ←1 · `ui/actions/patients.js` →15 ←1 · `ui/attachmentsView.js` →5 ←2 · `ui/attentionView.js` →12 ←7 · `ui/auditView.js` →10 ←1 · `ui/busy.js` →3 ←3 · `ui/catalogView.js` →11 ←5 · `ui/checkView.js` →6 ←1 · `ui/clinicalForm.js` →5 ←3 · `ui/context.js` →22 ←1 · `ui/dialog.js` →2 ←6 · `ui/dom.js` →0 ←33 · `ui/errorLog.js` →3 ←5 · `ui/events.js` →1 ←14 · `ui/exportView.js` →10 ←2 · `ui/gesDialog.js` →7 ←1 · `ui/guard.js` →0 ←2 · `ui/headerFit.js` →0 ←1 · `ui/html.js` →1 ←24 · `ui/icons.js` →1 ←5 · `ui/images.js` →0 ←2 · `ui/intakeView.js` →9 ←2 · `ui/ipdDialog.js` →10 ←1 · `ui/lock.js` →6 ←1 · `ui/menu.js` →1 ←4 · `ui/modal.js` →2 ←13 · `ui/patientFields.js` →3 ←6 · `ui/permissionsView.js` →3 ←1 · `ui/practice.js` →4 ←3 · `ui/recetaDialog.js` →5 ←1 · `ui/registryView.js` →7 ←2 · `ui/rut.js` →2 ←3 · `ui/settingsSections.js` →2 ←1 · `ui/settingsView.js` →8 ←3 · `ui/statsView.js` →4 ←2 · `ui/syncController.js` →10 ←2 · `ui/syncView.js` →7 ←1 · `ui/updateNotice.js` →2 ←1 · `ui/usersView.js` →15 ←1 · `ui/userView.js` →12 ←2 · `ui/version.js` →1 ←2
+`ui/accounts.js` →19 ←1 · `ui/actions/attachments.js` →7 ←1 · `ui/actions/attention.js` →12 ←2 · `ui/actions/catalogs.js` →6 ←1 · `ui/actions/forms.js` →16 ←1 · `ui/actions/outputs.js` →9 ←1 · `ui/actions/patients.js` →15 ←1 · `ui/attachmentsView.js` →5 ←2 · `ui/attentionView.js` →12 ←7 · `ui/auditView.js` →11 ←1 · `ui/busy.js` →3 ←3 · `ui/catalogView.js` →11 ←5 · `ui/checkView.js` →6 ←1 · `ui/clinicalForm.js` →5 ←3 · `ui/context.js` →22 ←1 · `ui/dialog.js` →2 ←6 · `ui/dom.js` →0 ←33 · `ui/errorLog.js` →3 ←5 · `ui/events.js` →1 ←14 · `ui/exportView.js` →10 ←2 · `ui/gesDialog.js` →7 ←1 · `ui/guard.js` →0 ←2 · `ui/headerFit.js` →0 ←1 · `ui/html.js` →1 ←24 · `ui/icons.js` →1 ←5 · `ui/images.js` →0 ←2 · `ui/intakeView.js` →9 ←2 · `ui/ipdDialog.js` →10 ←1 · `ui/lock.js` →6 ←1 · `ui/menu.js` →1 ←4 · `ui/modal.js` →2 ←13 · `ui/patientFields.js` →3 ←6 · `ui/permissionsView.js` →3 ←1 · `ui/practice.js` →4 ←3 · `ui/recetaDialog.js` →5 ←1 · `ui/registryView.js` →7 ←2 · `ui/rut.js` →2 ←3 · `ui/settingsSections.js` →2 ←1 · `ui/settingsView.js` →8 ←3 · `ui/statsView.js` →4 ←2 · `ui/syncController.js` →10 ←2 · `ui/syncView.js` →7 ←1 · `ui/updateNotice.js` →2 ←1 · `ui/usersView.js` →15 ←1 · `ui/userView.js` →12 ←2 · `ui/version.js` →1 ←2
 

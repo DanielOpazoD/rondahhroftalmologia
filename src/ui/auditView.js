@@ -11,6 +11,7 @@ import { fmtDate, fmtDateTime, todayIso, normalizeText } from '../core/format.js
 import { patientLabel } from '../core/patient.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { createAccountsApi } from '../sync/accountsApi.js';
+import { serverId } from '../sync/client.js';
 import { ESPECIALIDAD } from '../config/catalogs.js';
 import { $, download, toast, required } from './dom.js';
 import { withBusy } from './busy.js';
@@ -32,7 +33,16 @@ export function initAuditView(ctx) {
   let data = null;
   /** @type {Map<string, string>} */
   let names = new Map();
+  /** Correspondencia id opaco (`h_…`) → ficha local, para resolver `ficha.ver` (ADR 0017). @type {Map<string, import('../domain').Paciente>} */
+  let patientsByOpaque = new Map();
   const isAdmin = () => Boolean(ctx.accounts?.user?.admin);
+
+  function refreshPatientIndex() {
+    patientsByOpaque = new Map();
+    const encKey = ctx.store.loadSyncConfig()?.encKey;
+    if (!encKey) return;
+    for (const p of ctx.store.loadPatients()) patientsByOpaque.set(serverId(encKey, p.id), p);
+  }
 
   /** @param {string | undefined} uid */
   const userName = (uid) => (uid ? names.get(uid) || `Cuenta ${uid.slice(1, 7)}` : '');
@@ -47,7 +57,7 @@ export function initAuditView(ctx) {
   };
   /** @param {string} id */
   const fileLabel = (id) => {
-    const p = ctx.store.getPatient(id);
+    const p = ctx.store.getPatient(id) || patientsByOpaque.get(id);
     return p ? patientLabel(p) : `ficha ${id} (no está en este PC)`;
   };
   /** @param {string} id */
@@ -144,6 +154,7 @@ export function initAuditView(ctx) {
         const to = new Date(`${hasta}T23:59:59.999`).getTime();
         const [res, users] = await Promise.all([api.auditoria(t, from, to), ctx.loadAccountUsers()]);
         names = new Map(users.map((u) => [u.id, u.nombre]));
+        refreshPatientIndex();
         data = res;
         setHtml(
           $('#audUser'),

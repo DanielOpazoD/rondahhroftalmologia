@@ -277,6 +277,7 @@
         <p class="muted" id="acctWho"></p>
         <div class="row u-gap8 u-wrap u-aic">
           <button type="button" class="btn sm" id="acctPass">Cambiar mi clave</button>
+          <button type="button" class="btn sm" id="acct2fa">Google Authenticator</button>
           <button type="button" class="btn sm" id="acctLogout">Cerrar sesión</button>
           <label class="muted" for="acctLockMin">Bloquear tras</label>
           <select id="acctLockMin" class="u-wauto"></select>
@@ -462,7 +463,36 @@
       <label class="l" for="pwNew2">Repite la clave nueva</label>
       <input id="pwNew2" type="password" autocomplete="new-password">
       <p class="hint" id="pwRules">Al menos 8 caracteres, con una mayúscula, un número y un símbolo (por ejemplo ! ? # . -).</p>
-      <button type="submit" class="btn p" id="pwGo">Guardar clave y entrar</button>
+      <button type="submit" class="btn p" id="pwGo">Guardar clave y continuar</button>
+    </form>
+    <form id="totpForm" hidden autocomplete="off">
+      <p class="muted" id="totpHint">Ingresa el código de 6 dígitos de Google Authenticator (o un código de respaldo).</p>
+      <label class="l" for="totpCode">Código de verificación</label>
+      <input id="totpCode" class="totp-input" type="text" inputmode="text" autocomplete="one-time-code" spellcheck="false" maxlength="12" placeholder="123 456">
+      <button type="submit" class="btn p" id="totpGo">Verificar</button>
+      <button type="button" class="linkbtn" id="totpBack">Volver</button>
+    </form>
+    <form id="totpSetupForm" hidden autocomplete="off">
+      <p class="muted" id="totpSetupHint">Escanea este código QR con Google Authenticator (o ingresa la clave manual) y escribe el código de 6 dígitos.</p>
+      <div class="totp-qrbox">
+        <img id="totpQr" class="qrimg" alt="Código QR para Google Authenticator" width="180" height="180">
+      </div>
+      <div class="totp-keyrow">
+        <code id="totpManual" class="totp-key"></code>
+        <button type="button" class="btn sm" id="totpCopyKey">Copiar clave</button>
+      </div>
+      <label class="l" for="totpSetupCode">Código de 6 dígitos</label>
+      <input id="totpSetupCode" class="totp-input" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="8" placeholder="123 456">
+      <button type="submit" class="btn p" id="totpSetupGo">Activar y continuar</button>
+      <button type="button" class="linkbtn" id="totpSetupCancel" hidden>Cancelar</button>
+    </form>
+    <form id="totpCodesForm" hidden autocomplete="off">
+      <p class="muted">Guarda estos 8 códigos de respaldo en un lugar seguro. Si pierdes tu celular, cada uno sirve una sola vez para entrar. No se volverán a mostrar.</p>
+      <pre id="totpCodesList" class="note totp-codes" tabindex="0"></pre>
+      <div class="row u-gap8 u-wrap">
+        <button type="button" class="btn sm" id="totpCopyCodes">Copiar códigos</button>
+        <button type="submit" class="btn p u-grow" id="totpCodesDone">Ya los guardé, entrar</button>
+      </div>
     </form>
     <p class="msg err" id="loginErr" role="alert"></p>
     <p class="hint" id="loginFirst">¿Primer ingreso? Tu clave inicial es tu RUT sin dígito verificador.</p>

@@ -4,7 +4,7 @@
  * - /api/*: nunca se guarda en caché (datos cifrados de sincronización).
  * CACHE se reemplaza en cada build por una huella del contenido.
  */
-const CACHE = 'oftalmo-9b431b172fa2';
+const CACHE = 'oftalmo-b84543f6320e';
 /** El ámbito global de un service worker (TypeScript solo conoce el de un worker genérico). */
 const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
