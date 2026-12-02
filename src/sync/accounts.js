@@ -40,6 +40,7 @@ import { json, fail, readBody } from './accounts/http.js';
 import { createSecrets } from './accounts/secrets.js';
 import { createAccountStore } from './accounts/store.js';
 import { createLogin } from './accounts/login.js';
+import { createTotpActions } from './accounts/totp.js';
 import { createSessionActions } from './accounts/session.js';
 import { createAdmin } from './accounts/admin.js';
 import { CLIENT_EVENTS } from './accounts/validate.js';
@@ -77,13 +78,14 @@ function refusedBeforeBody(req, method, action, ready) {
 
 /**
  * Respuesta 403 si la sesión no alcanza para el acceso de la ruta: con la
- * clave inicial sin cambiar solo se usan las rutas de `sesion`; las de
- * `admin`, solo un administrador. null si puede.
+ * clave inicial sin cambiar o el 2FA sin activar solo se usan las rutas de
+ * `sesion`; las de `admin`, solo un administrador. null si puede.
  * @param {Exclude<Acceso, 'publica'>} acceso
- * @param {{mustChange: boolean, user: {admin?: boolean}}} a
+ * @param {{mustChange: boolean, mustSetup2fa: boolean, user: {admin?: boolean}}} a
  */
 function accessDenied(acceso, a) {
   if (acceso !== 'sesion' && a.mustChange) return fail(403, 'debe_cambiar_clave', 'Primero cambia tu clave inicial.');
+  if (acceso !== 'sesion' && a.mustSetup2fa) return fail(403, 'debe_configurar_2fa', 'Primero activa la doble autentificación.');
   if (acceso === 'admin' && !a.user.admin) return fail(403, 'sin_permiso', 'Solo un administrador puede hacer esto.');
   return null;
 }
@@ -105,7 +107,8 @@ export function createAccounts({
   const db = createAccountStore({ store, now, randId, rutHashOf: keys.rutHashOf });
   // Intentos anotados uno por uno (attempts.js): muchos a la vez no se pierden.
   const attempts = createAttempts(store, '_limites/cuentas/');
-  const login = createLogin({ db, keys, attempts, now, randId });
+  const totp = createTotpActions({ db, keys, rand, randId });
+  const login = createLogin({ db, keys, attempts, verifyFactor: totp.verifyFactor, now, randId });
   const session = createSessionActions({ db, keys, now });
   const admin = createAdmin({ db, keys, attempts, now, rand });
 
@@ -118,15 +121,20 @@ export function createAccounts({
     estado: { method: 'GET', acceso: 'publica', run: async () => json(200, { activas: await db.isActive() }) },
     sal: { method: 'POST', acceso: 'publica', run: login.sal },
     entrar: { method: 'POST', acceso: 'publica', run: login.entrar },
+    verificar_2fa: { method: 'POST', acceso: 'publica', run: login.verificar2fa },
     activar: { method: 'POST', acceso: 'publica', run: admin.activar },
     salir: { method: 'POST', acceso: 'sesion', run: session.salir },
     clave: { method: 'POST', acceso: 'sesion', run: session.clave },
+    totp_iniciar: { method: 'POST', acceso: 'sesion', run: totp.iniciar },
+    totp_confirmar: { method: 'POST', acceso: 'sesion', run: totp.confirmar },
+    totp_respaldos: { method: 'POST', acceso: 'usuario', run: totp.respaldos },
     eventos: { method: 'POST', acceso: 'usuario', run: session.eventos },
     preparar: { method: 'POST', acceso: 'admin', run: admin.preparar },
     usuarios: { method: 'GET', acceso: 'admin', run: admin.usuarios },
     crear: { method: 'POST', acceso: 'admin', run: admin.crear },
     editar: { method: 'POST', acceso: 'admin', run: admin.editar },
     restablecer: { method: 'POST', acceso: 'admin', run: admin.restablecer },
+    restablecer_2fa: { method: 'POST', acceso: 'admin', run: admin.restablecer2fa },
     auditoria: { method: 'GET', acceso: 'admin', run: admin.auditoria },
   };
 

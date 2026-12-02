@@ -11,6 +11,11 @@ export const EVENT_INFO = Object.freeze({
   'sesion.fin': { label: 'Cerró sesión', group: 'sesiones' },
   'sesion.fin_local': { label: 'Cerró sesión (sin conexión)', group: 'sesiones' },
   'sesion.fallida': { label: 'Intento de ingreso fallido', group: 'sesiones' },
+  'sesion.fallida_2fa': { label: 'Código 2FA incorrecto', group: 'sesiones' },
+  'sesion.respaldo_2fa': { label: 'Entró con código de respaldo 2FA', group: 'sesiones' },
+  'sesion.totp_activar': { label: 'Activó Google Authenticator (2FA)', group: 'sesiones' },
+  'sesion.totp_reconfigurar': { label: 'Reconfiguró Google Authenticator (2FA)', group: 'sesiones' },
+  'sesion.totp_respaldos': { label: 'Regeneró códigos de respaldo 2FA', group: 'sesiones' },
   'sesion.bloqueada': { label: 'Cuenta bloqueada por intentos', group: 'sesiones' },
   'sesion.clave': { label: 'Cambió su clave', group: 'sesiones' },
   'sesion.bloqueo': { label: 'Bloqueó la pantalla', group: 'sesiones' },
@@ -30,6 +35,7 @@ export const EVENT_INFO = Object.freeze({
   'usuario.crear': { label: 'Creó una cuenta', group: 'administracion' },
   'usuario.editar': { label: 'Editó una cuenta', group: 'administracion' },
   'usuario.restablecer': { label: 'Restableció una clave', group: 'administracion' },
+  'usuario.restablecer_2fa': { label: 'Restableció el 2FA', group: 'administracion' },
   'cuentas.activar': { label: 'Activó las cuentas de usuario', group: 'administracion' },
   'usuario.recuperar': { label: 'Recuperó una cuenta de administrador (con la contraseña del equipo)', group: 'administracion' },
   'auditoria.ver': { label: 'Consultó el registro de accesos', group: 'administracion' },
@@ -90,6 +96,7 @@ export function sessionRows(sesiones, { userName, uid = '', now = Date.now() }) 
     cierre: 'cerró la app',
     cuenta_desactivada: 'cuenta desactivada',
     clave_restablecida: 'clave restablecida',
+    totp_restablecido: '2FA restablecido',
   });
   return sesiones
     .filter((s) => !uid || s.uid === uid)

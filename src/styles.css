@@ -2280,6 +2280,50 @@
   .loginbox .hint {
     margin: 0;
   }
+  .totp-input {
+    font-family: var(--mono);
+    font-size: var(--fs-title);
+    letter-spacing: 0.14em;
+    text-align: center;
+  }
+  .totp-qrbox {
+    display: flex;
+    justify-content: center;
+    margin: 10px 0;
+  }
+  .qrimg {
+    width: 180px;
+    height: 180px;
+    border-radius: var(--r-sm);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    image-rendering: pixelated;
+  }
+  .totp-keyrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 10px;
+  }
+  .totp-key {
+    flex: 1;
+    font-family: var(--mono);
+    font-size: var(--fs-xs);
+    padding: 6px 8px;
+    border-radius: var(--r-xs);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    word-break: break-all;
+    user-select: all;
+  }
+  .totp-codes {
+    font-family: var(--mono);
+    font-size: var(--fs-md);
+    line-height: 1.7;
+    text-align: center;
+    margin: 10px 0;
+    user-select: all;
+  }
   .lockbox .msg {
     font-size: var(--fs-md);
     font-weight: 500;

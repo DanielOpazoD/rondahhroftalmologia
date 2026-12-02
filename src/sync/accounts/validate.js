@@ -4,7 +4,7 @@
  * es un type guard o devuelve el valor validado: lo que sigue ya está tipado.
  * Mensajes y reglas son los de siempre (ver tests/accounts.test.js).
  */
-import { accountRut, USER_ID_RE } from '../../core/accounts.js';
+import { accountRut, USER_ID_RE, isTotpCode, normalizeBackupCode } from '../../core/accounts.js';
 import { ROLES } from '../../config/catalogs.js';
 import { isObject } from '../crypto.js';
 
@@ -196,6 +196,39 @@ export function auditRange(q, t) {
 /**
  * ¿Tiene la forma del contenido de un token de sesión? (la firma la verifica secrets.js)
  * @param {unknown} p JSON del token
- * @returns {p is {u: string, s: string, e: number}}
+ * @returns {p is {u: string, s: string, e: number, c?: boolean, m?: boolean}}
  */
 export const isTokenPayload = (p) => isObject(p) && typeof p.u === 'string' && typeof p.s === 'string' && Number.isFinite(p.e);
+
+/**
+ * ¿Tiene la forma del contenido de un desafío 2FA?
+ * @param {unknown} p
+ * @returns {p is {u: string, t: string, v: string, e: number}}
+ */
+export const isChallengePayload = (p) =>
+  isObject(p) && typeof p.u === 'string' && typeof p.t === 'string' && typeof p.v === 'string' && Number.isFinite(p.e);
+
+/** ¿Es un código de 6 dígitos (Google Authenticator) o un código de respaldo (XXXX-XXXX)? @param {unknown} v @returns {v is string} */
+const isSecondFactorCode = (v) => typeof v === 'string' && (isTotpCode(v) || Boolean(normalizeBackupCode(v)));
+
+/**
+ * Cuerpo de `verificar_2fa`: desafío firmado y código TOTP o de respaldo.
+ * @param {Record<string, unknown>} b
+ * @returns {b is Record<string, unknown> & {desafio: string, codigo: string}}
+ */
+export const isTotpVerifyBody = (b) =>
+  typeof b.desafio === 'string' && b.desafio.length >= 20 && b.desafio.length <= 600 && isSecondFactorCode(b.codigo);
+
+/**
+ * Cuerpo de `totp_confirmar`: código TOTP de 6 dígitos.
+ * @param {Record<string, unknown>} b
+ * @returns {b is Record<string, unknown> & {codigo: string}}
+ */
+export const isTotpConfirmBody = (b) => typeof b.codigo === 'string' && isTotpCode(b.codigo);
+
+/**
+ * Cuerpo de re-autenticación (reconfigurar 2FA o regenerar respaldos): clave actual + código 2FA.
+ * @param {Record<string, unknown>} b
+ * @returns {b is Record<string, unknown> & {accesoActual: string, codigo: string}}
+ */
+export const isReauthBody = (b) => typeof b.accesoActual === 'string' && HEX64.test(b.accesoActual) && isSecondFactorCode(b.codigo);

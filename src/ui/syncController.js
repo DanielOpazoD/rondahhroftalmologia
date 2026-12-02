@@ -276,7 +276,7 @@ export function createSyncController(ctx, { onChange = () => {}, notify = () => 
    * @returns {{error: string}}
    */
   function syncFailed(e) {
-    const authCodes = ['sesion_invalida', 'cuenta_desactivada', 'debe_cambiar_clave'];
+    const authCodes = ['sesion_invalida', 'cuenta_desactivada', 'debe_cambiar_clave', 'debe_configurar_2fa'];
     if (e instanceof SyncHttpError && authCodes.includes(e.code)) {
       // La sesión ya no sirve, o (con la contraseña del equipo) las cuentas se activaron: hay que entrar.
       setStatus('off', e.message);

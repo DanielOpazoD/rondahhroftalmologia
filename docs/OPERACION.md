@@ -4,33 +4,35 @@ El servidor (Netlify) solo guarda datos **cifrados** en los equipos. Esta guía 
 
 ## Cuentas de usuario (desde la 2.16)
 
-Diseño completo: [ADR 0014](adr/0014.md).
+Diseño completo: [ADR 0014](adr/0014.md) y [ADR 0017](adr/0017.md) (doble autentificación obligatoria con Google Authenticator).
 
 **Activarlas (una vez):**
 1. En un PC que ya sincroniza con la contraseña del equipo, ve a **Ajustes → Cuentas de usuario → Activar cuentas de usuario**.
 2. Escribe tu RUT, nombre y profesión: serás el **primer administrador**.
 3. La app se recarga y pide entrar. Tu clave inicial es tu **RUT sin dígito verificador** (por ejemplo, para 17.752.753-K: `17752753`). Al entrar, crea tu clave personal: al menos 8 caracteres, con una mayúscula, un número y un símbolo (por ejemplo ! ? # . -). Si tu clave es anterior a esta regla, la app te pide cambiarla al entrar con conexión.
+4. Luego la app muestra un **código QR para Google Authenticator** (y la clave manual). Escanéalo con el celular, ingresa el código de 6 dígitos y guarda los **8 códigos de respaldo** de un solo uso en un lugar seguro.
 
-Desde ese momento, **todos los PC** piden RUT y clave, y la contraseña del equipo deja de servir para sincronizar. **Guárdala igual**: es la llave de respaldo de los datos y la que permite recuperar un administrador.
+Desde ese momento, **todos los PC** piden RUT, clave y código de Google Authenticator (también sin conexión en PC donde ya hayas entrado), y la contraseña del equipo deja de servir para sincronizar. **Guárdala igual**: es la llave de respaldo de los datos y la que permite recuperar un administrador.
 
 **Día a día (Ajustes → Usuarios, solo administradores):**
-- **Nuevo usuario** o **Crear desde perfiles**: la clave inicial es su RUT sin dígito verificador y vence en 24 horas: entrégala cuando la persona vaya a entrar.
-- **Olvidó su clave / clave inicial vencida:** «Restablecer clave» (ícono del candado) la vuelve a la inicial.
+- **Nuevo usuario** o **Crear desde perfiles**: la clave inicial es su RUT sin dígito verificador y vence en 24 horas: entrégala cuando la persona vaya a entrar. En su primer ingreso configurará su clave y su Google Authenticator.
+- **Olvidó su clave / clave inicial vencida:** «Restablecer clave» (ícono del candado) la vuelve a la inicial (mantiene su 2FA activo).
+- **Perdió o cambió su celular (sin códigos de respaldo):** «Restablecer 2FA» cierra sus sesiones abiertas y le pide escanear un nuevo QR al volver a entrar. Si la persona aún tiene su celular o un código de respaldo, puede cambiar de celular o generar nuevos códigos desde **Ajustes → Google Authenticator**.
 - **Ya no trabaja aquí:** «Desactivar». Su sesión se corta de inmediato. Lo que registró se conserva.
 - Siempre debe quedar al menos un administrador activo.
-- **5 intentos fallidos** bloquean la cuenta 15 minutos (o hasta que un administrador la restablezca).
+- **5 intentos fallidos** (de clave o de código 2FA) bloquean la cuenta 15 minutos (o hasta que un administrador la restablezca).
 
-**Registro de accesos (Ajustes, solo administradores):** quién entró y cuánto tiempo, qué fichas y atenciones abrió, qué descargó y qué guardó. Se consulta por rango de fechas (hasta 62 días) y se descarga a Excel.
+**Registro de accesos (Ajustes, solo administradores):** quién entró y cuánto tiempo, qué fichas y atenciones abrió (las fichas se guardan en el servidor con id opaco, [ADR 0017](adr/0017.md)), qué descargó y qué guardó. Se consulta por rango de fechas (hasta 62 días) y se descarga a Excel.
 
 ### Recuperar un administrador
-Si **nadie** puede entrar como administrador (claves olvidadas), con la contraseña del equipo y un token personal de Netlify:
+Si **nadie** puede entrar como administrador (claves olvidadas o celular perdido), con la contraseña del equipo y un token personal de Netlify:
 
 ```bash
 NETLIFY_SITE_ID=… NETLIFY_AUTH_TOKEN=… node scripts/recover-admin.mjs 17.752.753-K
 ```
 
 - El script pide la contraseña del equipo por teclado y comprueba que abre los datos de las cuentas.
-- La cuenta de ese RUT queda como administradora activa, con la clave inicial.
+- La cuenta de ese RUT queda como administradora activa, con la clave inicial y sin 2FA (al entrar creará una clave nueva y escaneará un nuevo QR).
 - Si el RUT no tiene cuenta, agrega el nombre entre comillas para crearla: `… recover-admin.mjs 17.752.753-K "Nombre Apellido"`.
 - Queda en el registro de accesos.
 

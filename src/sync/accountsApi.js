@@ -9,13 +9,15 @@ import { SyncHttpError } from './client.js';
 /**
  * Cuenta tal como la entrega el servidor: sin secretos y con el perfil cifrado.
  * @typedef {{id: string, rol: string, admin: boolean, estado: 'activo' | 'desactivado', debeCambiar: boolean,
- *   tempExpira: number | null, perfil: Sellado, creado: number, actualizado: number, ultimoIngreso: number | null,
- *   bloqueadaHasta: number}} CuentaPublica
+ *   totpActivo?: boolean, respaldosRestantes?: number, tempExpira: number | null, perfil: Sellado, creado: number,
+ *   actualizado: number, ultimoIngreso: number | null, bloqueadaHasta: number}} CuentaPublica
  */
 /**
- * Respuesta de `entrar`: la sesión y lo que el PC necesita para abrir la clave del equipo.
+ * Respuesta de sesión abierta (`entrar` sin 2FA aún, o `verificar_2fa` tras verificar el código).
  * @typedef {{token: string, exp: number, sesion: string, usuario: {id: string, rol: string, admin: boolean,
- *   debeCambiar: boolean, tempExpira: number | null, perfil: Sellado, envuelta: Sellado, complemento: string}}} RespuestaEntrar
+ *   debeCambiar: boolean, debeConfigurar2fa?: boolean, tempExpira: number | null, perfil: Sellado, envuelta: Sellado,
+ *   complemento: string, totpSecreto?: string, respaldosRestantes?: number}}} RespuestaSesion
+ * @typedef {RespuestaSesion | {requiere2fa: true, desafio: string}} RespuestaEntrar
  */
 
 /**
@@ -79,7 +81,15 @@ export function createAccountsApi({ baseUrl = '/api/cuentas', fetchFn = globalTh
     sal: (rut) => call('sal', { body: { rut } }),
     /** @param {string} rut @param {string} acceso @returns {Promise<RespuestaEntrar>} */
     entrar: (rut, acceso) => call('entrar', { body: { rut, acceso } }),
-    /** @param {string} token @param {object} body @returns {Promise<{token: string, exp: number}>} */
+    /** @param {string} desafio @param {string} codigo @returns {Promise<RespuestaSesion>} */
+    verificar2fa: (desafio, codigo) => call('verificar_2fa', { body: { desafio, codigo } }),
+    /** @param {string} token @param {object} [body] @returns {Promise<{secreto: string}>} */
+    totpIniciar: (token, body = {}) => call('totp_iniciar', { token, body }),
+    /** @param {string} token @param {string} codigo @returns {Promise<{token: string, exp: number, respaldos: string[], totpSecreto: string}>} */
+    totpConfirmar: (token, codigo) => call('totp_confirmar', { token, body: { codigo } }),
+    /** @param {string} token @param {{accesoActual: string, codigo: string}} body @returns {Promise<{respaldos: string[]}>} */
+    totpRespaldos: (token, body) => call('totp_respaldos', { token, body }),
+    /** @param {string} token @param {object} body @returns {Promise<{token: string, exp: number, debeConfigurar2fa?: boolean}>} */
     clave: (token, body) => call('clave', { token, body }),
     /** @param {string} token @param {string} motivo @returns {Promise<{ok: true}>} */
     salir: (token, motivo) => call('salir', { token, body: { motivo } }),
@@ -102,6 +112,8 @@ export function createAccountsApi({ baseUrl = '/api/cuentas', fetchFn = globalTh
     editar: (token, body) => call('editar', { token, body }),
     /** @param {string} token @param {object} body @returns {Promise<{ok: true}>} */
     restablecer: (token, body) => call('restablecer', { token, body }),
+    /** @param {string} token @param {string} id @returns {Promise<{ok: true}>} */
+    restablecer2fa: (token, id) => call('restablecer_2fa', { token, body: { id } }),
     /**
      * @param {string} token @param {number} desde ms @param {number} hasta ms (inicio y fin del rango, hora local del PC)
      * @returns {Promise<{eventos: import('../core/accessLog.js').EventoAcceso[], sesiones: import('../core/accessLog.js').SesionAcceso[]}>}
