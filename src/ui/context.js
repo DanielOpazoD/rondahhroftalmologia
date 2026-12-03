@@ -49,6 +49,7 @@ const AUTOSAVE_MS = 1200;
  * @property {() => void} start
  * @property {() => void} schedule sincroniza pronto (agrupa cambios seguidos)
  * @property {() => Promise<{got: number} | {error: string} | undefined>} syncNow
+ * @property {() => Promise<void>} reencryptCloud
  * @property {(passphrase: string) => Promise<SyncActivation | undefined>} activate
  * @property {() => void} deactivate
  * @property {boolean} enabled
@@ -147,6 +148,8 @@ export function createContext(store, templateB64) {
     showSettings: (/** @type {string} */ _selector) => /** @type {HTMLElement | null} */ (null),
     /** Cuentas con nombre (lo asigna usersView.js; solo administradores). @type {() => Promise<import('./usersView.js').UsuarioVista[]>} */
     loadAccountUsers: async () => [],
+    /** Abre el historial completo de accesos de un paciente sin tope de 62 días (lo asigna auditView.js; M-11). @type {(pacienteId: string) => Promise<void>} */
+    openPatientAudit: async () => {},
     /** Aplica los permisos de la sesión a la interfaz (lo asigna main.js; ver permissionsView.js). */
     applyPermissions: /** @type {() => void} */ (() => {}),
     /** Bloqueo por inactividad / PIN (lo asigna lock.js). */

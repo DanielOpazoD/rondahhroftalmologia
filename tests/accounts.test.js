@@ -1012,10 +1012,8 @@ test('desactivar cierra la sesión abierta aunque haya empezado ayer, sin leer t
   assert.ok(mine.length && mine.every((s) => s.fin && s.motivo), 'la sesión de ayer quedó cerrada');
 });
 
-test('iteraciones de PBKDF2: las de todas las cuentas (subirlas sin migrar delataría qué RUT tiene cuenta)', async () => {
-  // La sal falsa de un RUT sin cuenta responde ACCOUNT_ITERATIONS. Si cambia,
-  // las cuentas existentes (310 000) se distinguirían de las inexistentes.
-  assert.equal(ACCOUNT_ITERATIONS, 310_000, 'antes de subirlas, migra todas las cuentas al entrar (ADR 0014)');
+test('iteraciones de PBKDF2: 600 000 (OWASP 2023+) con migración automática al entrar (M-12)', async () => {
+  assert.equal(ACCOUNT_ITERATIONS, 600_000);
   const keys = await deriveTeamKeys('K7QM3-XRT9P-ZAWD4-N8F2C', 1000);
   const c = await credentialsFor({ password: 'Ojo#2026', teamKeyB64: keys.encKey, uid: 'u0123456789abcdef', complemento: 'ab'.repeat(32) });
   assert.equal(c.iter, ACCOUNT_ITERATIONS);

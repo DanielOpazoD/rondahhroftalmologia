@@ -62,7 +62,13 @@ if (!ok) {
   process.exit(1);
 }
 
-const accounts = createAccounts({ store, secret: tokenHash(keys.token) });
+const teamSecret = tokenHash(keys.token);
+const accounts = createAccounts({
+  store,
+  secret: (process.env.ACCOUNTS_SERVER_SECRET || '').trim().toLowerCase() || teamSecret,
+  teamSecret,
+  totpSecret: (process.env.TOTP_ENC_KEY || '').trim().toLowerCase(),
+});
 const tempPassword = generateTempPassword();
 const r = await accounts.recoverAdmin({
   rut,

@@ -102,8 +102,16 @@ describe('M-06: cierre clínico, adendas fechadas, conciliación Eloísa y purga
     assert.equal(list.length, 2);
     assert.equal(list[0].texto, 'Se adjunta informe complementario de campo visual.');
     assert.equal(list[1].autor, 'Enf. Kava');
-    // Adendas corruptas se ignoran sin fallar.
-    assert.equal(recordAddenda({ f: { adenda_bad: 'no-json', adenda_empty: '{"texto":""}' } }).length, 0);
+    // Adendas corruptas se ignoran sin fallar; adenda sin fecha/autor formatea legible.
+    assert.equal(recordAddenda(null).length, 0);
+    assert.equal(recordAddenda({ f: { adenda_bad: 'no-json', adenda_empty: '{"texto":""}', adenda_nil: '' } }).length, 0);
+    assert.deepEqual(formatAddendaLines({ f: { adenda_a: '{"at":"x","texto":"Nota sin fecha"}', adenda_b: '{"at":0,"texto":"Otra"}' } }), [
+      '[Sin fecha] Nota sin fecha',
+      '[Sin fecha] Otra',
+    ]);
+    const closedMin = closeRecord(rec);
+    assert.equal(isClosedRecord(closedMin), true);
+    assert.equal(closedMin.f.cerrada_por, undefined);
 
     const reconciled = markEloisa(withAdd2, {
       folio: 'EPI-2026-441',
@@ -189,6 +197,15 @@ describe('M-06: cierre clínico, adendas fechadas, conciliación Eloísa y purga
       now,
     });
     assert.match(cert.fileName, /^acta_purga_Ronda_A_2026-11-20\.txt$/);
+    // Purga por defecto (todos los operativos, sin metadatos opcionales, eloisa_en no-ISO).
+    const noIsoEloisa = normalizeRecord({
+      ...attendedRecord({ id: '', f: { operativo: '', fecha_atencion: '' } }),
+      f: { motivo_consulta: 'Control', eloisa_en: 'si' },
+    });
+    assert.equal(purgeCandidates([noIsoEloisa], { minAgeDays: 0, now }).eligible.length, 1);
+    const minCert = buildPurgeCertificate({ records: [noIsoEloisa], now });
+    assert.match(minCert.fileName, /^acta_purga_todos_/);
+    assert.match(minCert.text, /No especificado/);
     assert.match(cert.text, /a_old/);
     assert.match(cert.text, /EPI-100/);
     assert.doesNotMatch(cert.text, /Ana Tepano/, 'minimización: sin nombres de pacientes');
@@ -384,9 +401,45 @@ describe('M-09: expediente íntegro del paciente y vencimiento de cuentas de ron
     assert.equal(portable.atenciones.length, 2);
     assert.equal(portable.adjuntos.length, 2);
 
-    // Paciente sin atenciones también genera carátula limpia.
-    const emptyPack = packPatientDossier({ patient, records: [], now: new Date('2026-11-20T12:00:00Z') });
-    const emptyIndex = new TextDecoder().decode(readZip(emptyPack.bytes).get('00_indice_expediente.txt'));
+    // Paciente sin atenciones, sin RUT ni campos opcionales y adjuntos sin extensión/duplicados.
+    const emptyPack = packPatientDossier({
+      patient: { ...patient, f: { paciente_nombre: 'Sin Rut' } },
+      records: [],
+      attachments: [
+        {
+          id: 'x1',
+          atencionId: 'a_x',
+          nombre: 'archivo',
+          tipo: 'application/octet-stream',
+          tamano: 1,
+          sha256: '2'.repeat(64),
+          partes: 1,
+          created: 1,
+          updated: 1,
+        },
+        {
+          id: 'x2',
+          atencionId: 'a_x',
+          nombre: 'archivo',
+          tipo: 'application/octet-stream',
+          tamano: 1,
+          sha256: '2'.repeat(64),
+          partes: 1,
+          created: 1,
+          updated: 1,
+        },
+      ],
+      attachmentBytes: new Map([
+        ['x1', new Uint8Array([9])],
+        ['x2', new Uint8Array([8])],
+      ]),
+      now: new Date('2026-11-20T12:00:00Z'),
+    });
+    assert.match(emptyPack.fileName, /^expediente_Sin_Rut_2026-11-20\.zip$/);
+    const emptyEntries = readZip(emptyPack.bytes);
+    assert.ok(emptyEntries.has('adjuntos/a_x_archivo'));
+    assert.ok(emptyEntries.has('adjuntos/a_x_archivo_2'));
+    const emptyIndex = new TextDecoder().decode(emptyEntries.get('00_indice_expediente.txt'));
     assert.match(emptyIndex, /Sin atenciones registradas/);
 
     assert.ok(CLIENT_EVENTS.includes('ficha.copia_paciente'));

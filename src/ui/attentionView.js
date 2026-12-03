@@ -11,6 +11,7 @@ import { refreshRutMarks } from './rut.js';
 import { validateRecord, applyBirthDate, findDuplicate, isVoidedRecord } from '../core/record.js';
 import { isClosedRecord, isInEloisa } from '../core/fields.js';
 import { recordAddenda } from '../core/lifecycle.js';
+import { patientBlockState } from '../core/arsop.js';
 import { renderCatalogSelects } from './catalogView.js';
 import { initSexSelector, renderSexSelector } from './patientFields.js';
 import { refreshNames } from '../core/names.js';
@@ -316,6 +317,18 @@ function renderAddenda(rec) {
   );
 }
 
+/** Muestra advertencia si la ficha del paciente tiene bloqueo temporal ARSOP activo (M-11). @param {AppContext} ctx */
+function renderBlockedBanner(ctx) {
+  const pid = ctx.rec.pacienteId || patientIdFor(ctx.rec.f);
+  const p = pid ? ctx.store.getPatient(pid) : null;
+  const block = patientBlockState(p);
+  const el = $('#blockedBanner');
+  el.hidden = !block?.activo;
+  if (block?.activo) {
+    el.textContent = `Tratamiento bloqueado temporalmente (ARSOP · Ley 21.719)${block.motivo ? ` — ${block.motivo}` : ''}. No incluir en exportaciones masivas mientras permanezca vigente.`;
+  }
+}
+
 /**
  * Refleja el registro en edición en el formulario.
  * @param {AppContext} ctx
@@ -325,6 +338,7 @@ export function syncAttentionView(ctx) {
   const active = hasActiveAttention(rec);
   $('#atEmpty').hidden = active;
   $('#atWork').hidden = !active;
+  renderBlockedBanner(ctx);
   renderVoidBanner(rec);
   renderClosedBanner(rec);
   renderLifecycleBar(rec);

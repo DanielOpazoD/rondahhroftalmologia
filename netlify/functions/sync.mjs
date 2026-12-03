@@ -15,14 +15,22 @@ import { createAccounts } from '../../src/sync/accounts.js';
 const hashFor = (esp) =>
   (process.env[`SYNC_TOKEN_SHA256_${esp.toUpperCase().replace(/-/g, '_')}`] || process.env.SYNC_TOKEN_SHA256 || '').trim().toLowerCase();
 
+/** @param {string | undefined} v */
+const hex = (v) => (v || '').trim().toLowerCase();
+
 /** @param {Request} req */
 export default async (req) => {
   const store = getStore({ name: 'hhr-rondas', consistency: 'strong' });
   const handler = createSyncHandler({
     store,
     tokenHash: hashFor,
-    // Cuentas de usuario (ADR 0014): una vez activadas, se exige sesión en vez de la contraseña del equipo.
-    accounts: createAccounts({ store, secret: (process.env.SYNC_TOKEN_SHA256 || '').trim().toLowerCase() }),
+    // Cuentas de usuario (ADR 0014 / M-12): secretos separados si existen, con fallback a SYNC_TOKEN_SHA256.
+    accounts: createAccounts({
+      store,
+      secret: hex(process.env.ACCOUNTS_SERVER_SECRET) || hex(process.env.SYNC_TOKEN_SHA256),
+      teamSecret: hex(process.env.SYNC_TOKEN_SHA256),
+      totpSecret: hex(process.env.TOTP_ENC_KEY),
+    }),
     // Una línea JSON por solicitud (sin token ni datos): acción, especialidad, estado, duración, código.
     log: (entry) => console.log(JSON.stringify({ fn: 'sync', ...entry })),
   });

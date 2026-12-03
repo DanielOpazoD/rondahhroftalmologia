@@ -1,2 +1,2 @@
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'sha256-KTcEGxw5Kajx7OF2Yj+rp0jYyoXEBfNJi4YDDr3gjTw='; style-src 'sha256-awNmlEmLZAZEombOteIE7kwdQ/o35v1lxT/Dq1oSWLQ='; img-src 'self' data: blob:; frame-src blob:; object-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'sha256-w4zTlBarpJy+G1nw/dvvhL61OXUUdx+gPo+FqEjAWj0='; style-src 'sha256-fmG4EG5ghmZrmggTQZCcTCzAuUO9vWJobmNHZqBTcF4='; img-src 'self' data: blob:; frame-src blob:; object-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

@@ -44,6 +44,7 @@ function setFormEditable(editable) {
 export function applyPermissions(ctx) {
   const u = user(ctx);
   const roleEdit = can(u, PERMISSIONS.EDITAR_CLINICO);
+  const canSeeClinical = can(u, PERMISSIONS.VER_CLINICO);
   const voided = isVoidedRecord(ctx.rec);
   const closed = isClosedRecord(ctx.rec);
   const edit = roleEdit && !voided && !closed;
@@ -53,6 +54,7 @@ export function applyPermissions(ctx) {
   document.getElementById('atWork')?.classList.toggle('voided-ro', voided);
   document.getElementById('atWork')?.classList.toggle('closed-ro', closed);
   setFormEditable(edit);
+  $('#attCard').hidden = !canSeeClinical;
   $('#roBanner').hidden = roleEdit || voided;
   $('#bForms').hidden = !ctx.hasClinicalForms;
   $('#bForms').disabled = !edit;

@@ -79,6 +79,10 @@
 <main id="main" tabindex="-1">
 <!-- Título de la página para lectores de pantalla (la marca visible es un botón). -->
 <h1 class="vh">Oftalmología · Rondas HHR</h1>
+<div class="banner warn dupbar noprint" id="confBanner" role="status" hidden>
+  <span><b>Deber de reserva (Ley 20.584 · Ley 21.719):</b> revisa el Aviso de Transparencia y confirma tu compromiso de confidencialidad.</span>
+  <button type="button" class="btn sm p" id="confOpenBtn">Revisar y confirmar</button>
+</div>
 <!-- ================= PACIENTES ================= -->
 <section id="t-reg" class="tab on" role="tabpanel" aria-label="Pacientes">
   <div class="banner warn" id="futureBanner" hidden></div>
@@ -124,6 +128,7 @@
     </div>
 
     <div class="banner" id="roBanner" hidden>Solo lectura: tu perfil puede ver las atenciones, no editarlas. El ingreso y los datos del paciente se registran en la pestaña Pacientes.</div>
+    <div class="banner warn" id="blockedBanner" role="status" hidden></div>
     <div class="banner warn" id="voidBanner" role="status" hidden></div>
     <div class="banner" id="closedBanner" role="status" hidden></div>
     <div class="row u-gap8 u-wrap lifecyclebar" id="atLifecycle" hidden>
@@ -231,6 +236,7 @@
       <button type="button" class="btn d sm" id="anKey" data-perm="ajustes" title="Contiene nombres y RUT: no compartir">Tabla de correspondencia (confidencial)</button>
     </div>
     <div id="anCheck" class="banner" hidden></div>
+    <div id="anKAnon" class="banner warn" role="status" hidden></div>
     <p class="hint">La tabla de correspondencia relaciona cada código con el paciente. Guárdala aparte y no la subas a servicios externos. Huella de la clave: <code id="anFp">—</code></p>
     <pre class="note" id="anPre" hidden></pre>
   </details>
@@ -311,6 +317,13 @@
           <label class="muted" for="acctLockMin">Bloquear tras</label>
           <select id="acctLockMin" class="u-wauto"></select>
         </div>
+      </div>
+    </div>
+    <div class="card" id="privacyCard">
+      <h2>Privacidad, deber de reserva y derechos ARSOP <span class="badge" id="privacyCardState">Informativo</span></h2>
+      <p class="muted">Aviso de Transparencia (Ley N° 21.719 Art. 14 ter), operación satélite hacia Eloísa, derechos ARSOP gratuitos y compromiso de confidencialidad (Ley N° 20.584).</p>
+      <div class="row u-gap8 u-wrap">
+        <button type="button" class="btn sm" id="privacyOpenBtn">Ver aviso y compromiso</button>
       </div>
     </div>
     <div class="g2 cards">
@@ -410,14 +423,19 @@
       <div id="usersList" class="plist"></div>
     </div>
     <div class="card" id="auditCard" hidden>
-      <h2>Registro de accesos</h2>
-      <p class="hint">Quién entró y cuánto tiempo, qué fichas y atenciones abrió, qué descargó y qué guardó. Lo escribe el servidor, con su hora, y no se puede editar. Hasta 62 días por consulta.</p>
+      <h2>Registro de accesos y alertas (Art. 14 sexies)</h2>
+      <p class="hint">Quién entró y cuánto tiempo, qué fichas y atenciones abrió, qué descargó y qué guardó. Lo escribe el servidor, con su hora, y no se puede editar. Hasta 62 días por consulta general; sin tope al consultar por paciente.</p>
       <div class="row u-gap8 u-wrap u-aic">
         <label class="muted" for="audDesde">Desde</label>
         <input type="date" id="audDesde" class="u-wauto">
         <label class="muted" for="audHasta">Hasta</label>
         <input type="date" id="audHasta" class="u-wauto">
         <button type="button" class="btn p sm" id="audLoad">Consultar</button>
+      </div>
+      <div class="row u-gap8 u-wrap u-aic u-mt10">
+        <label class="muted" for="audPatient">Historial completo por paciente</label>
+        <select id="audPatient" class="u-grow u-minw160"></select>
+        <button type="button" class="btn sm" id="audPatientLoad">Ver historial completo</button>
       </div>
       <div class="row u-gap8 u-wrap u-aic u-mt10" id="audFilters" hidden>
         <select id="audUser" aria-label="Persona" class="u-wauto"></select>
@@ -427,6 +445,23 @@
       </div>
       <p class="msg err" id="audErr" role="alert"></p>
       <div id="audResult"></div>
+    </div>
+    <div class="card" id="arsopCard" hidden>
+      <h2>Solicitudes ARSOP (Ley 21.719 · 30 días) <span class="badge" id="arsopCount">0</span></h2>
+      <p class="hint" id="arsopSummary">Sin solicitudes ARSOP registradas.</p>
+      <div class="row u-gap8 u-wrap u-aic">
+        <select id="arsopFilter" aria-label="Estado de solicitud ARSOP" class="u-wauto"></select>
+        <button type="button" class="btn p sm" id="arsopNewBtn"><svg aria-hidden="true"><use href="#i-plus"/></svg>Nueva solicitud</button>
+        <button type="button" class="btn sm" id="arsopXlsx">Descargar Excel</button>
+      </div>
+      <div id="arsopList" class="plist u-mt10"></div>
+    </div>
+    <div class="card" id="securityCard" hidden>
+      <h2>Seguridad criptográfica y rotación de llave (K)</h2>
+      <p class="hint" id="secStatus">Verificando estado criptográfico…</p>
+      <div class="row u-gap8 u-wrap u-mt10">
+        <button type="button" class="btn d sm" id="rotateKeyBtn">Rotar llave de cifrado del equipo (K)</button>
+      </div>
     </div>
   </div>
   <p class="hint verfoot">Oftalmología · Rondas HHR · versión <span id="appVersionAj"></span></p>
@@ -594,7 +629,23 @@
     </form>
     <p class="msg err" id="loginErr" role="alert"></p>
     <p class="hint" id="loginFirst">¿Primer ingreso? Solicita tu clave temporal de un solo uso al administrador.</p>
+    <button type="button" class="linkbtn" id="loginPrivacy">Aviso de privacidad y deber de reserva (Ley 21.719)</button>
     <button type="button" class="linkbtn" id="loginPractice">Practicar con datos de ejemplo</button>
+  </div>
+</dialog>
+
+<dialog id="privacyDlg" class="formdlg pubdlg" aria-labelledby="privacyTitle">
+  <h3 id="privacyTitle">Aviso de Transparencia y Deber de Reserva</h3>
+  <p class="hint" id="privacyStatus"></p>
+  <div id="privacySections"></div>
+  <label class="check u-mt10" id="privacyAgreeWrap" hidden>
+    <input type="checkbox" id="privacyAgree">
+    He leído el Aviso de Transparencia y confirmo mi compromiso de confidencialidad y deber de reserva.
+  </label>
+  <small class="msg err" id="privacyErr"></small>
+  <div class="dlg-actions">
+    <button type="button" class="btn" id="privacyCloseBtn">Cerrar</button>
+    <button type="button" class="btn p" id="privacyAcceptBtn" hidden disabled>Confirmar compromiso</button>
   </div>
 </dialog>
 

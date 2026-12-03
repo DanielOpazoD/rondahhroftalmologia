@@ -41,6 +41,7 @@ export interface ElementosPorId {
   '#anFechas': HTMLSelectElement;
   '#anFp': HTMLElement;
   '#anJson': HTMLButtonElement;
+  '#anKAnon': HTMLElement;
   '#anKey': HTMLButtonElement;
   '#anPre': HTMLElement;
   '#anPreview': HTMLButtonElement;
@@ -52,6 +53,13 @@ export interface ElementosPorId {
   '#antecedentes_otros': HTMLInputElement;
   '#appVersion': HTMLElement;
   '#appVersionAj': HTMLElement;
+  '#arsopCard': HTMLElement;
+  '#arsopCount': HTMLElement;
+  '#arsopFilter': HTMLSelectElement;
+  '#arsopList': HTMLElement;
+  '#arsopNewBtn': HTMLButtonElement;
+  '#arsopSummary': HTMLElement;
+  '#arsopXlsx': HTMLButtonElement;
   '#atEmpty': HTMLElement;
   '#atGoPatients': HTMLButtonElement;
   '#atLifecycle': HTMLElement;
@@ -70,6 +78,8 @@ export interface ElementosPorId {
   '#audGroup': HTMLSelectElement;
   '#audHasta': HTMLInputElement;
   '#audLoad': HTMLButtonElement;
+  '#audPatient': HTMLSelectElement;
+  '#audPatientLoad': HTMLButtonElement;
   '#audQuery': HTMLInputElement;
   '#audResult': HTMLElement;
   '#audUser': HTMLSelectElement;
@@ -86,6 +96,7 @@ export interface ElementosPorId {
   '#bkExp': HTMLButtonElement;
   '#bkImp': HTMLInputElement;
   '#bkImpBtn': HTMLButtonElement;
+  '#blockedBanner': HTMLElement;
   '#brandBtn': HTMLButtonElement;
   '#catBox': HTMLElement;
   '#catSeg': HTMLElement;
@@ -97,6 +108,8 @@ export interface ElementosPorId {
   '#checkSum': HTMLElement;
   '#checkTitle': HTMLElement;
   '#closedBanner': HTMLElement;
+  '#confBanner': HTMLElement;
+  '#confOpenBtn': HTMLButtonElement;
   '#consentAlert': HTMLElement;
   '#consentBadge': HTMLElement;
   '#consentCard': HTMLDetailsElement;
@@ -205,6 +218,7 @@ export interface ElementosPorId {
   '#loginGo': HTMLButtonElement;
   '#loginPass': HTMLInputElement;
   '#loginPractice': HTMLButtonElement;
+  '#loginPrivacy': HTMLButtonElement;
   '#loginRut': HTMLInputElement;
   '#loginTitle': HTMLElement;
   '#main': HTMLElement;
@@ -262,6 +276,18 @@ export interface ElementosPorId {
   '#practiceExit': HTMLButtonElement;
   '#practiceReset': HTMLButtonElement;
   '#prepCard': HTMLElement;
+  '#privacyAcceptBtn': HTMLButtonElement;
+  '#privacyAgree': HTMLInputElement;
+  '#privacyAgreeWrap': HTMLLabelElement;
+  '#privacyCard': HTMLElement;
+  '#privacyCardState': HTMLElement;
+  '#privacyCloseBtn': HTMLButtonElement;
+  '#privacyDlg': HTMLDialogElement;
+  '#privacyErr': HTMLElement;
+  '#privacyOpenBtn': HTMLButtonElement;
+  '#privacySections': HTMLElement;
+  '#privacyStatus': HTMLElement;
+  '#privacyTitle': HTMLElement;
   '#procBadge': HTMLElement;
   '#procList': HTMLElement;
   '#procedimientos_otros': HTMLInputElement;
@@ -290,10 +316,13 @@ export interface ElementosPorId {
   '#remoteText': HTMLElement;
   '#repDownload': HTMLButtonElement;
   '#roBanner': HTMLElement;
+  '#rotateKeyBtn': HTMLButtonElement;
   '#saveBar': HTMLElement;
   '#saveRetry': HTMLButtonElement;
   '#saveText': HTMLElement;
   '#schBox': HTMLElement;
+  '#secStatus': HTMLElement;
+  '#securityCard': HTMLElement;
   '#seguimiento': HTMLInputElement;
   '#setDevice': HTMLInputElement;
   '#setFlatten': HTMLInputElement;

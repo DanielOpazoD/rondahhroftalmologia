@@ -5,7 +5,18 @@
  * administrador sin sesión (script de operación).
  */
 import { json, fail, bearer } from './http.js';
-import { isUserId, isCredentials, newAccountData, accountChanges, auditRange, DAY_MS, MAX_AUDIT_DAYS } from './validate.js';
+import {
+  isUserId,
+  isCredentials,
+  newAccountData,
+  accountChanges,
+  auditRange,
+  auditObjectIds,
+  isRotateTeamBody,
+  DAY_MS,
+  MAX_AUDIT_DAYS,
+} from './validate.js';
+import { safeEqual } from './secrets.js';
 import { dayOf } from './store.js';
 import { accountRut, newUserId, INITIAL_PASSWORD_HOURS } from '../../core/accounts.js';
 
@@ -22,9 +33,12 @@ const publicUser = (u) => ({
   admin: u.admin,
   estado: u.estado,
   expiraEn: u.expiraEn ?? null,
+  iter: u.iter,
   debeCambiar: u.debeCambiar,
   totpActivo: Boolean(u.totp),
   respaldosRestantes: u.totp ? u.totp.respaldos.length : 0,
+  confidencialidadVersion: u.confidencialidad?.version || null,
+  confidencialidadAt: u.confidencialidad?.at || null,
   tempExpira: u.tempExpira,
   perfil: u.perfil,
   creado: u.creado,
@@ -222,11 +236,34 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     return json(200, { usuario: publicUser(next) });
   }
 
+  /** Recolecta eventos filtrados por IDs de objeto (`obj`) a través de todo el historial (sin tope de 62 días, M-11). @param {string[]} objIds @param {number} desde @param {number} hasta */
+  async function auditByObjects(objIds, desde, hasta) {
+    const wanted = new Set(objIds);
+    const days = await db.auditDaysInRange(desde, hasta);
+    /** @type {{t: number, obj?: string}[]} */
+    const evs = [];
+    for (const day of days) {
+      const { events } = await db.auditDay(day);
+      for (const raw of events) {
+        const e = /** @type {{t: number, obj?: string}} */ (raw);
+        if (e.t >= desde && e.t <= hasta && e.obj && wanted.has(e.obj)) evs.push(e);
+      }
+    }
+    return evs.sort((x, y) => x.t - y.t);
+  }
+
   /** @param {PeticionConSesion} p */
   async function auditoria({ url, t, a, me }) {
-    const range = auditRange(url.searchParams, t);
+    const objIds = auditObjectIds(url.searchParams);
+    if (objIds === 'invalid') return fail(400, 'objeto_invalido', 'Identificador de paciente/objeto inválido.');
+    const range = auditRange(url.searchParams, t, Boolean(objIds));
     if (!range) return fail(400, 'rango_invalido', `Elige un rango de hasta ${MAX_AUDIT_DAYS} días.`);
     const { desde, hasta } = range;
+    if (objIds) {
+      const eventos = await auditByObjects(objIds, desde, hasta);
+      await db.audit({ ev: 'auditoria.paciente', u: me.id, s: a.sid, obj: objIds[0] });
+      return json(200, { eventos, sesiones: [], filtroObjeto: true });
+    }
     /** @type {{t: number}[]} */
     const evs = [];
     const sesiones = [];
@@ -240,8 +277,34 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     return json(200, { eventos: evs.sort((x, y) => x.t - y.t), sesiones });
   }
 
-  /** GET usuarios: todas las cuentas, sin secretos. */
-  const usuarios = async () => json(200, { usuarios: (await db.allUsers()).map(publicUser) });
+  /** Rotación asistida de la llave de cifrado del equipo `K` (M-12): re-envuelve admin y emite claves temporales nuevas a las demás cuentas activas. @param {PeticionConSesion} p */
+  async function rotarEquipo({ b, t, a, me }) {
+    if (!isRotateTeamBody(b)) return fail(400, 'datos_invalidos', 'Datos inválidos para rotar la llave del equipo.');
+    if (!safeEqual(keys.verifierOf(b.accesoActual), me.verificador)) return fail(401, 'credenciales', 'Tu clave actual no es correcta.');
+    const adminUpd = await db.updateUser(me.id, (cur) =>
+      safeEqual(cur.verificador, me.verificador) ? { ...cur, envuelta: b.adminEnvuelta, perfil: b.adminPerfil, actualizado: t } : null,
+    );
+    if (!adminUpd?.despues) return fail(401, 'sesion_invalida', 'La sesión cambió mientras se rotaba la llave.');
+    let actualizadas = 0;
+    for (const item of b.cuentas) {
+      if (item.id === me.id) continue;
+      const upd = await db.updateUser(item.id, (cur) => withInitialPassword({ ...cur, perfil: item.perfil }, item, t));
+      if (upd?.despues) {
+        await attempts.clear('cuenta', item.id);
+        actualizadas++;
+      }
+    }
+    await db.closeAllSessionsExcept(a.sid, 'rotacion_clave');
+    await db.audit({ ev: 'clave_equipo.rotar', u: me.id, s: a.sid, det: { cuentas: actualizadas } });
+    return json(200, { ok: true, actualizadas });
+  }
+
+  /** GET usuarios: todas las cuentas, sin secretos, más diagnóstico de secretos del servidor (solo admin). */
+  const usuarios = async () =>
+    json(200, {
+      usuarios: (await db.allUsers()).map(publicUser),
+      seguridad: { secretosSeparados: keys.separated, totpSeparado: keys.totpSeparated },
+    });
 
   /**
    * Recuperación de un administrador SIN sesión (si se olvidaron todas las
@@ -279,5 +342,5 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     return { uid, creada: !u };
   }
 
-  return { activar, prepararPrimero, preparar, crear, restablecer, restablecer2fa, editar, auditoria, usuarios, recoverAdmin };
+  return { activar, prepararPrimero, preparar, crear, restablecer, restablecer2fa, editar, auditoria, rotarEquipo, usuarios, recoverAdmin };
 }

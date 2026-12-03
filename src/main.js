@@ -36,6 +36,8 @@ import { createAccountsController } from './ui/accounts.js';
 import { initUsersView } from './ui/usersView.js';
 import { initSettingsSections } from './ui/settingsSections.js';
 import { initAuditView } from './ui/auditView.js';
+import { initPrivacyView } from './ui/privacyView.js';
+import { initArsopView } from './ui/arsopView.js';
 import { applyPermissions, guardActions } from './ui/permissionsView.js';
 import { TOPICS } from './ui/events.js';
 
@@ -200,6 +202,8 @@ async function main() {
   initAttachmentsView(ctx);
   initUsersView(ctx);
   initAuditView(ctx);
+  initPrivacyView(ctx);
+  initArsopView(ctx);
   guardActions(ctx);
   ctx.applyPermissions = () => applyPermissions(ctx);
   ctx.on(TOPICS.CUENTA, () => applyPermissions(ctx));

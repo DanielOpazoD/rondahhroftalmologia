@@ -624,6 +624,7 @@ export function createAccountsController(ctx, { vault } = {}) {
         ui.serverOn = activas;
         if (activas) session.markOn();
         if (activas && !session.user && !ui.showing) show();
+        ctx.emit(TOPICS.CUENTA);
         render();
       })
       .catch(() => {});
@@ -636,6 +637,13 @@ export function createAccountsController(ctx, { vault } = {}) {
     render,
     event,
     changeMyPassword,
+    acceptConfidentiality: async (version) => {
+      const res = await session.acceptConfidentiality(version);
+      ctx.emit(TOPICS.CUENTA);
+      render();
+      return res;
+    },
+    rotateTeamKey: (o) => session.rotateTeamKey(o),
     token: session.token,
     ensureToken: session.ensureToken,
     requireToken: session.requireToken,

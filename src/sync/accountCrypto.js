@@ -19,13 +19,12 @@ import { utf8, toHex, hmacSha256 } from '../lib/sha256.js';
 import { bytesToB64, b64ToBytes, encryptPayload, decryptPayload, DecryptError, isObject } from './crypto.js';
 
 /**
- * Iteraciones de PBKDF2 de las claves personales. El servidor responde la sal
- * de un RUT sin cuenta con estas mismas iteraciones (accounts/login.js), así
- * que deben ser las de TODAS las cuentas: si se suben solo para las claves
- * nuevas, una respuesta distinta delata qué RUT tiene cuenta. Subirlas a
- * 600 000 (OWASP) exige antes migrar cada cuenta al entrar (ADR 0014).
+ * Iteraciones de PBKDF2 de las claves personales (OWASP 2023+: 600 000).
+ * Las cuentas previas (310 000) se migran automáticamente al iniciar sesión
+ * en línea (M-12), y la sal ficticia de un RUT sin cuenta responde este mismo
+ * número para no delatar qué RUT tiene cuenta.
  */
-export const ACCOUNT_ITERATIONS = 310_000;
+export const ACCOUNT_ITERATIONS = 600_000;
 const LABEL = 'hhr-cuentas-v1';
 
 /** Sal nueva para una cuenta (base64, 16 bytes). */
@@ -74,7 +73,7 @@ function wrappingKey(envoltura, complemento) {
  * @param {{envoltura: Uint8Array, complemento: string, uid: string}} o
  * @returns {Promise<{iv: string, ct: string}>}
  */
-async function wrapTeamKey(teamKeyB64, { envoltura, complemento, uid }) {
+export async function wrapTeamKey(teamKeyB64, { envoltura, complemento, uid }) {
   return encryptPayload(await wrappingKey(envoltura, complemento), 'cuenta:' + uid, 1, { k: teamKeyB64 });
 }
 
@@ -152,7 +151,7 @@ function localDataKey(localHex) {
 }
 
 /**
- * @typedef {PerfilCuenta & {rol: string, admin: boolean, totpSecreto?: string}} DatosCuentaLocal
+ * @typedef {PerfilCuenta & {rol: string, admin: boolean, totpSecreto?: string, confidencialidadVersion?: string}} DatosCuentaLocal
  *   Datos sensibles guardados en el PC para entrar sin conexión (cifrados con la clave personal).
  */
 
@@ -181,5 +180,8 @@ export async function decryptLocalAccountData(uid, localHex, sealed) {
     rol: String(d.rol || ''),
     admin: d.admin === true,
     ...(typeof d.totpSecreto === 'string' && d.totpSecreto ? { totpSecreto: d.totpSecreto } : {}),
+    ...(typeof d.confidencialidadVersion === 'string' && d.confidencialidadVersion
+      ? { confidencialidadVersion: d.confidencialidadVersion }
+      : {}),
   };
 }

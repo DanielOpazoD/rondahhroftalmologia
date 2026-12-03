@@ -160,5 +160,18 @@ export function createPcVault({ storage, name, targets, onOpen = () => {} }) {
       if (!raw || !file) return;
       write({ ...file, cuentas: { ...file.cuentas, [uid]: await wrap(raw, await accountKey(local), uid) } });
     },
+
+    /**
+     * Tras rotar la llave del equipo `K` (M-12): rehace el estuche del equipo y
+     * conserva solo la cuenta del administrador que ejecutó la rotación.
+     * @param {{teamKeyB64: string, keepUid?: string}} o
+     */
+    async rewrapTeamKey({ teamKeyB64, keepUid }) {
+      const file = read();
+      if (!raw || !file) return;
+      const kTeam = await teamKey(teamKeyB64);
+      const cuentas = keepUid && file.cuentas[keepUid] ? { [keepUid]: file.cuentas[keepUid] } : {};
+      write({ ...file, equipo: await wrap(raw, kTeam, 'equipo'), cuentas });
+    },
   };
 }

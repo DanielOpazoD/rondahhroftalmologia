@@ -208,6 +208,7 @@ export function createLogin({ db, keys, attempts, verifyFactor, now, randId }) {
         perfil,
         envuelta,
         complemento: keys.complementOf(id),
+        confidencialidadVersion: cuenta.confidencialidad?.version || null,
         ...(factor ? { totpSecreto: factor.secret, respaldosRestantes } : {}),
       },
     });

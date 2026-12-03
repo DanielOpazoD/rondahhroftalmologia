@@ -18,6 +18,8 @@ export const EVENT_INFO = Object.freeze({
   'sesion.totp_respaldos': { label: 'Regeneró códigos de respaldo 2FA', group: 'sesiones' },
   'sesion.bloqueada': { label: 'Cuenta bloqueada por intentos', group: 'sesiones' },
   'sesion.clave': { label: 'Cambió su clave', group: 'sesiones' },
+  'sesion.migrar_iter': { label: 'Actualizó protección de clave (PBKDF2 600k)', group: 'sesiones' },
+  'sesion.confidencialidad': { label: 'Confirmó compromiso de confidencialidad (Art. 14 ter)', group: 'sesiones' },
   'sesion.bloqueo': { label: 'Bloqueó la pantalla', group: 'sesiones' },
   'sesion.desbloqueo': { label: 'Desbloqueó la pantalla', group: 'sesiones' },
   'ficha.ver': { label: 'Abrió la ficha', group: 'lecturas' },
@@ -26,6 +28,8 @@ export const EVENT_INFO = Object.freeze({
   'paciente.editar': { label: 'Editó datos del paciente', group: 'escrituras' },
   'paciente.unir': { label: 'Unió fichas duplicadas', group: 'escrituras' },
   'paciente.eliminar': { label: 'Eliminó una ficha sin atenciones', group: 'escrituras' },
+  'paciente.bloquear': { label: 'Bloqueó temporalmente el tratamiento (ARSOP)', group: 'escrituras' },
+  'paciente.desbloquear': { label: 'Levantó el bloqueo de tratamiento (ARSOP)', group: 'escrituras' },
   'atencion.ver': { label: 'Abrió la atención', group: 'lecturas' },
   'atencion.pdf': { label: 'Descargó el PDF', group: 'lecturas' },
   'atencion.nota': { label: 'Copió la nota', group: 'lecturas' },
@@ -53,8 +57,12 @@ export const EVENT_INFO = Object.freeze({
   'cuentas.activar': { label: 'Activó las cuentas de usuario', group: 'administracion' },
   'usuario.recuperar': { label: 'Recuperó una cuenta de administrador (con la contraseña del equipo)', group: 'administracion' },
   'auditoria.ver': { label: 'Consultó el registro de accesos', group: 'administracion' },
+  'auditoria.paciente': { label: 'Consultó historial completo de accesos por paciente', group: 'administracion' },
   'auditoria.exportar': { label: 'Descargó el registro de accesos (Excel)', group: 'administracion' },
+  'arsop.crear': { label: 'Registró solicitud ARSOP (Ley 21.719)', group: 'administracion' },
+  'arsop.resolver': { label: 'Actualizó o resolvió solicitud ARSOP', group: 'administracion' },
   'operativo.purgar': { label: 'Ejecutó purga controlada (registros en Eloísa)', group: 'administracion' },
+  'clave_equipo.rotar': { label: 'Rotó la llave de cifrado del equipo (K)', group: 'administracion' },
 });
 
 export const GROUPS = Object.freeze([
@@ -115,6 +123,7 @@ export function sessionRows(sesiones, { userName, uid = '', now = Date.now() }) 
     cuenta_expirada: 'cuenta de ronda vencida',
     clave_restablecida: 'clave restablecida',
     totp_restablecido: '2FA restablecido',
+    rotacion_clave: 'rotación de llave del equipo',
   });
   return sesiones
     .filter((s) => !uid || s.uid === uid)

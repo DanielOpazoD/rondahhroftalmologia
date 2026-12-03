@@ -16,8 +16,10 @@ const CLINICAL_ROLES = Object.freeze(['medico', 'enfermeria', 'tens', 'tecnologo
 
 /** Permisos que la app distingue. */
 export const PERMISSIONS = Object.freeze({
-  /** Ver atenciones, fichas, PDF, nota, estadística y exportar. */
+  /** Ver fichas, citas, PDF de la hoja y estadística agregada. */
   VER: 'ver',
+  /** Ver exámenes adjuntos clínicos (imágenes/OCT) y sincronizar adjuntos clínicos. */
+  VER_CLINICO: 'ver_clinico',
   /** Ingreso / preingreso y datos del paciente. */
   INGRESO: 'ingreso',
   /** Editar y eliminar atenciones y sus adjuntos. */
@@ -43,6 +45,8 @@ export function can(user, permission) {
     case PERMISSIONS.VER:
     case PERMISSIONS.INGRESO:
       return true;
+    case PERMISSIONS.VER_CLINICO:
+      return isClinicalRole(user.rol) || user.admin === true;
     case PERMISSIONS.EDITAR_CLINICO:
       return isClinicalRole(user.rol);
     case PERMISSIONS.AJUSTES:

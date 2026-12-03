@@ -13,7 +13,8 @@ import {
   pdfFileName,
 } from '../specialties/activa/index.js';
 import { can, PERMISSIONS } from '../core/permissions.js';
-import { ANON_DEFAULTS, ANON_OPTIONS, correspondenciaSheets, findLeaks, secretFingerprint } from '../core/pseudonym.js';
+import { ANON_DEFAULTS, ANON_OPTIONS, correspondenciaSheets, findLeaks, checkKAnonymity, secretFingerprint } from '../core/pseudonym.js';
+import { isPatientBlocked } from '../core/arsop.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { createZip } from '../lib/zip.js';
 import { $, download, toast, nextFrame } from './dom.js';
@@ -194,13 +195,48 @@ function anonOptions() {
 }
 
 /**
- * Seudonimiza y verifica fugas. Muestra el resultado de la verificación.
+ * Excluye atenciones de pacientes con bloqueo temporal de tratamiento ARSOP (M-11)
+ * para exportaciones de análisis/seudonimizadas.
+ * @param {AppContext} ctx
+ * @param {Atencion[]} list
+ */
+function excludeBlockedPatients(ctx, list) {
+  const blockedIds = new Set(
+    ctx.store
+      .loadPatients()
+      .filter(isPatientBlocked)
+      .map((p) => p.id),
+  );
+  if (!blockedIds.size) return { usable: list, excluded: 0 };
+  const usable = list.filter((r) => !r.pacienteId || !blockedIds.has(r.pacienteId));
+  return { usable, excluded: list.length - usable.length };
+}
+
+/** Muestra advertencia de k-anonimato (k < 5, M-13) si hay grupos pequeños en la salida seudonimizada. @param {ReturnType<typeof checkKAnonymity>} kCheck @param {number} excluded */
+function renderKAnonBanner(kCheck, excluded) {
+  const kBox = $('#anKAnon');
+  const notes = [];
+  if (excluded) notes.push(`Se excluyeron ${excluded} atención(es) de pacientes con bloqueo temporal ARSOP.`);
+  if (kCheck.riesgo) {
+    const sample = kCheck.ejemplos.map((e) => `${e.grupo} (k=${e.k})`).join(', ');
+    notes.push(
+      `Aviso de k-anonimato (k < ${kCheck.minK}): ${kCheck.pacientesEnRiesgo} de ${kCheck.totalPacientes} paciente(s) quedan en ${kCheck.clasesRiesgo} grupo(s) edad×sexo pequeños (mínimo k=${kCheck.kMinimo}: ${sample}). En una población pequeña como Rapa Nui esto aumenta el riesgo de reidentificación; usa rangos de 5 años, mes/año y excluye textos libres.`,
+    );
+  }
+  kBox.hidden = !notes.length;
+  kBox.textContent = notes.join(' ');
+}
+
+/**
+ * Seudonimiza y verifica fugas y k-anonimato. Muestra el resultado de la verificación.
  * @param {AppContext} ctx
  * @param {Atencion[]} list
  */
 function runAnon(ctx, list) {
-  const result = anonymizeRecords(list, ctx.procs, { ...anonOptions(), secret: secret(ctx) });
-  const leaks = findLeaks(JSON.stringify(result.registros), list);
+  const { usable, excluded } = excludeBlockedPatients(ctx, list);
+  const result = anonymizeRecords(usable, ctx.procs, { ...anonOptions(), secret: secret(ctx) });
+  const leaks = findLeaks(JSON.stringify(result.registros), usable);
+  const kCheck = checkKAnonymity(result.registros);
   const box = $('#anCheck');
   box.hidden = false;
   if (leaks.length) {
@@ -216,6 +252,7 @@ function runAnon(ctx, list) {
     box.className = 'banner ok';
     box.textContent = `Verificación automática: no se encontraron nombres, RUT ni teléfonos de los ${result.correspondencia.length} pacientes en la salida.`;
   }
+  renderKAnonBanner(kCheck, excluded);
   renderExportView(ctx);
   return { result, leaks };
 }

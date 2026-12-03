@@ -103,6 +103,20 @@ export interface AccountsService {
   /** Anota un evento en el registro de accesos (lectura de fichas, descargas…). */
   event(ev: string, obj?: string, extra?: { n?: number }): void;
   changeMyPassword(): void;
+  acceptConfidentiality(version?: string): Promise<{ ok: true; version: string; at: number }>;
+  rotateTeamKey(o: {
+    currentPassword: string;
+    newTeamKeyB64: string;
+    activeUsers: {
+      id: string;
+      nombre: string;
+      rut: string;
+      rol: string;
+      apellido_paterno?: string;
+      apellido_materno?: string;
+      nombres?: string;
+    }[];
+  }): Promise<{ actualizadas: number; issued: { id: string; nombre: string; rut: string; tempPassword: string }[] }>;
   token(): string | null;
   ensureToken(): Promise<string | null>;
   requireToken(): Promise<string>;

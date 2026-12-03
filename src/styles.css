@@ -3035,8 +3035,45 @@
   .voided-list .plist {
     margin-top: 6px;
   }
-  /* Bloqueado: nada fuera de la pantalla de bloqueo se ve (ni se imprime: capa print). */
-  html.locked body > :not(.lockdlg) {
+  .priv-sec {
+    margin: 10px 0;
+  }
+  .priv-sec h4 {
+    margin: 0 0 4px;
+    font-size: var(--fs-sm);
+  }
+  .priv-sec p {
+    margin: 0;
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+  }
+  .priv-pledge {
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    background: var(--bg-soft, #f4f7f9);
+    border: 1px solid var(--line);
+  }
+  .alertbox {
+    margin: 10px 0 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--warn-line, #e2b84a);
+    background: var(--warn-soft, #fff8e6);
+  }
+  .alertbox h3 {
+    margin: 0 0 6px;
+    font-size: var(--fs-sm);
+  }
+  .alertlist {
+    margin: 0;
+    padding-left: 18px;
+    font-size: var(--fs-sm);
+  }
+  .alertlist li {
+    margin: 4px 0;
+  }
+  /* Bloqueado: nada fuera de la pantalla de bloqueo o aviso público Art. 14 ter se ve (ni se imprime: capa print). */
+  html.locked body > :not(.lockdlg, .pubdlg) {
     visibility: hidden;
   }
 
