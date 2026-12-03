@@ -40,6 +40,6 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "@netlify/blobs": "11.1.9"
+    "@netlify/blobs": "11.1.12"
   }
 }
