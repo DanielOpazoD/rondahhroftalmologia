@@ -339,7 +339,7 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await expect(B.locator('#ajt-admin')).toBeHidden();
   for (const [sec, ids] of [
     ['Listas', ['#ajAdd', '#medAdd', '#opAdd']],
-    ['Datos', ['#bkExp', '#bkImpBtn', '#wipe']],
+    ['Datos', ['#bkExp', '#bkImpBtn', '#purgeCard', '#wipe']],
   ]) {
     await ajustes(B, sec);
     for (const id of ids) await expect(B.locator(id)).toBeHidden();
@@ -377,5 +377,26 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   expect(xlsx.suggestedFilename()).toMatch(/^registro_accesos_.*\.xlsx$/);
   // Ana no ve el registro.
   await expect(B.locator('#auditCard')).toBeHidden();
-  await Promise.all([ca.close(), cb.close()]);
+
+  // M-09: crear cuenta visitante con fecha de vencimiento vencida -> etiqueta «Cuenta vencida» y bloqueo de ingreso.
+  await ajustes(A, 'Administración');
+  await A.locator('#usersAdd').click();
+  await A.locator('#dlg_rut').fill('19.999.999-0');
+  await A.locator('#dlg_nombres').fill('Dr. Ronda Vencida');
+  await A.locator('#dlg_expira').fill('2020-01-01');
+  await A.locator('#dlgOk').click();
+  await expect(A.locator('#msgDlg')).toBeVisible({ timeout: 20_000 });
+  await expect(A.locator('#msgTitle')).toHaveText('Cuenta creada', { timeout: 20_000 });
+  const expiredTemp = await A.locator('#msgCopy').inputValue();
+  await A.locator('#msgOk').click();
+  await expect(A.locator('#usersList')).toContainText('Dr. Ronda Vencida');
+  await expect(A.locator('#usersList')).toContainText('Cuenta vencida');
+
+  const cc = await browser.newContext();
+  const C = await cc.newPage();
+  await C.goto('/');
+  await login(C, '19.999.999-0', expiredTemp);
+  await expect(C.locator('#loginErr')).toContainText('venció', { timeout: 20_000 });
+
+  await Promise.all([ca.close(), cb.close(), cc.close()]);
 });

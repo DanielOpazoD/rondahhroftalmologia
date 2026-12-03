@@ -307,7 +307,8 @@ export function createAccountSession({
     }
     const sec = await deriveAccountSecrets(password, s.sal, s.iter);
     const r = await api.entrar(canRut, sec.acceso).catch((e) => {
-      const known = e instanceof SyncHttpError && e.code === 'cuenta_desactivada' && localByRut(canRut);
+      const revoked = e instanceof SyncHttpError && (e.code === 'cuenta_desactivada' || e.code === 'cuenta_expirada');
+      const known = revoked && localByRut(canRut);
       if (known) removeLocal(known.uid);
       throw e;
     });
@@ -331,7 +332,7 @@ export function createAccountSession({
     if (!p) throw new Error('Vuelve a ingresar tu RUT y clave.');
     const r = await api.verificar2fa(p.desafio, codigo).catch((e) => {
       const code = rejectionCode(e);
-      if (code === 'cuenta_desactivada') {
+      if (code === 'cuenta_desactivada' || code === 'cuenta_expirada') {
         const known = localByRut(p.rut);
         if (known) removeLocal(known.uid);
       }
@@ -724,10 +725,14 @@ export function createAccountSession({
    * @param {string} code
    */
   function handleAuthError(code) {
-    if (code === 'cuenta_desactivada') {
+    if (code === 'cuenta_desactivada' || code === 'cuenta_expirada') {
       if (st.user) removeLocal(st.user.id);
       clear();
-      hooks.needLogin?.('Tu cuenta está desactivada. Habla con un administrador.');
+      hooks.needLogin?.(
+        code === 'cuenta_expirada'
+          ? 'Tu cuenta de ronda venció. Pide a un administrador que la renueve.'
+          : 'Tu cuenta está desactivada. Habla con un administrador.',
+      );
       return;
     }
     if (Object.hasOwn(DIRECT_AUTH_MSG, code)) return hooks.needLogin?.(DIRECT_AUTH_MSG[code]);

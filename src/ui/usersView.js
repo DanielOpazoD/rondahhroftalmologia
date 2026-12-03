@@ -11,7 +11,7 @@ import { profileNameFields, profileNameValues } from './patientFields.js';
 import { ROLES } from '../config/catalogs.js';
 import { accountRut, generateTempPassword, newUserId, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
 import { rolLabel } from '../core/catalog.js';
-import { formatRut, fmtDate, normalizeText } from '../core/format.js';
+import { formatRut, fmtDate, isIsoDate, normalizeText } from '../core/format.js';
 import { importEncKey } from '../sync/crypto.js';
 import { createAccountsApi } from '../sync/accountsApi.js';
 import { decryptProfile, encryptProfile, credentialsFor } from '../sync/accountCrypto.js';
@@ -29,10 +29,27 @@ const ADMIN_OPTIONS = [
 ];
 
 /**
- * @typedef {{id: string, rol: string, admin: boolean, estado: string, debeCambiar: boolean, totpActivo?: boolean,
+ * @typedef {{id: string, rol: string, admin: boolean, estado: string, expiraEn?: number | null, debeCambiar: boolean, totpActivo?: boolean,
  *   respaldosRestantes?: number, tempExpira: number | null, creado: number, ultimoIngreso: number | null,
  *   bloqueadaHasta: number, nombre: string, rut: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} UsuarioVista
  */
+
+/** Convierte un epoch ms de vencimiento a fecha ISO `YYYY-MM-DD` ('' si no vence). @param {number | null | undefined} ms */
+const isoFromExpiry = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+
+/** Convierte una fecha ISO de vencimiento a fin del día UTC en ms (null si está vacía). @param {string | undefined} iso */
+const expiryFromIso = (iso) => (iso && isIsoDate(iso) ? Date.parse(`${iso}T23:59:59Z`) : null);
+
+/**
+ * Etiqueta de vencimiento de una cuenta temporal de ronda visitante ('' si es permanente).
+ * @param {number | null | undefined} expiraEn
+ * @param {number} now
+ */
+function expiryTag(expiraEn, now) {
+  if (!expiraEn) return '';
+  if (expiraEn <= now) return html`<span class="state bad">Cuenta vencida</span>`;
+  return html`<span class="tag soft">Vence ${fmtDate(isoFromExpiry(expiraEn))}</span>`;
+}
 
 /**
  * Cuenta tal como la entrega el servidor: el perfil (nombre, RUT) viene cifrado.
@@ -40,7 +57,7 @@ const ADMIN_OPTIONS = [
  */
 
 /**
- * Etiquetas de estado de una cuenta (administrador, desactivada, clave inicial, bloqueada).
+ * Etiquetas de estado de una cuenta (administrador, desactivada, vencimiento, clave inicial, bloqueada).
  * @param {UsuarioVista} u
  * @param {number} now
  */
@@ -48,6 +65,7 @@ function userTags(u, now) {
   return [
     u.admin && html`<span class="tag">Administrador/a</span>`,
     u.estado !== 'activo' && html`<span class="state bad">Desactivada</span>`,
+    u.estado === 'activo' && expiryTag(u.expiraEn, now),
     u.estado === 'activo' && (u.totpActivo ? html`<span class="tag">2FA activo</span>` : html`<span class="state pend">Sin 2FA</span>`),
     u.estado === 'activo' && u.debeCambiar && initialPasswordTag(u.tempExpira, now),
     u.bloqueadaHasta > now && html`<span class="state bad">Bloqueada por intentos</span>`,
@@ -163,16 +181,19 @@ export function initUsersView(ctx) {
         ...profileNameFields(preset),
         { id: 'rol', label: 'Profesión', value: preset.rol || 'medico', options: ROLE_OPTIONS },
         { id: 'admin', label: 'Administrador/a', value: 'no', options: ADMIN_OPTIONS },
+        { id: 'expira', label: 'Vence el (opcional, ej. fin de ronda visitante)', type: 'date', value: '' },
       ],
       onSave: (values) => {
-        const { rut, rol, admin } = values;
+        const { rut, rol, admin, expira } = values;
         const parts = profileNameValues(values, preset);
         const nombre = personName(parts);
         if (!accountRut(rut)) return 'RUT inválido (revisa el dígito verificador).';
         if (nombre.length < 3) return 'Escribe el nombre completo.';
+        if (expira && !isIsoDate(expira)) return 'Fecha de vencimiento no válida.';
         if (users.some((u) => accountRut(u.rut) === accountRut(rut))) return 'Ya existe una cuenta con ese RUT.';
+        const expiraEn = expiryFromIso(expira);
         setTimeout(
-          /** @returns {undefined} */ () => void doCreate({ rut: accountRut(rut), nombre, ...parts, rol, admin: admin === 'si' }),
+          /** @returns {undefined} */ () => void doCreate({ rut: accountRut(rut), nombre, ...parts, rol, admin: admin === 'si', expiraEn }),
           0,
         );
         return null;
@@ -180,7 +201,7 @@ export function initUsersView(ctx) {
     });
   }
 
-  /** @param {import('../sync/accountCrypto.js').PerfilCuenta & {rol: string, admin: boolean}} p */
+  /** @param {import('../sync/accountCrypto.js').PerfilCuenta & {rol: string, admin: boolean, expiraEn: number | null}} p */
   async function doCreate(p) {
     try {
       const t = await token();
@@ -199,6 +220,7 @@ export function initUsersView(ctx) {
         rut: p.rut,
         rol: p.rol,
         admin: p.admin,
+        expiraEn: p.expiraEn,
         perfil,
         sal: c.sal,
         iter: c.iter,
@@ -254,16 +276,19 @@ export function initUsersView(ctx) {
         ...profileNameFields(u),
         { id: 'rol', label: 'Profesión', value: u.rol, options: ROLE_OPTIONS },
         { id: 'admin', label: 'Administrador/a', value: u.admin ? 'si' : 'no', options: ADMIN_OPTIONS },
+        { id: 'expira', label: 'Vence el (opcional; vacío = sin vencimiento)', type: 'date', value: isoFromExpiry(u.expiraEn) },
       ],
       onSave: (values) => {
-        const { rol, admin } = values;
+        const { rol, admin, expira } = values;
         const parts = profileNameValues(values, u);
         const nombre = personName(parts);
         if (nombre.length < 3) return 'Escribe el nombre completo.';
+        if (expira && !isIsoDate(expira)) return 'Fecha de vencimiento no válida.';
+        const expiraEn = expiryFromIso(expira);
         setTimeout(async () => {
           try {
             const perfil = await encryptProfile(await importEncKey(teamKeyB64()), u.id, { nombre, ...parts, rut: u.rut, rol });
-            await api.editar(await token(), { id: u.id, rol, admin: admin === 'si', perfil });
+            await api.editar(await token(), { id: u.id, rol, admin: admin === 'si', expiraEn, perfil });
             await load();
             toast('Usuario actualizado');
           } catch (e) {

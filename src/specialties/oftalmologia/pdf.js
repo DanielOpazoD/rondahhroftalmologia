@@ -19,6 +19,9 @@ import { APP } from '../../config/catalogs.js';
 import { ANTECEDENTES, SOLICITADOS, DIAGNOSTICOS } from './config.js';
 import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '../../core/format.js';
 import { isVoidedRecord } from '../../core/record.js';
+import { formatAddendaLines } from '../../core/lifecycle.js';
+import { consentLines } from '../../core/consent.js';
+import { patientDs41Parts } from '../../core/patient.js';
 import { proceduresDone, procLabel, pioFor, procDescriptions } from './clinica.js';
 
 const MIN_LINE_PT = 7; // tamaño mínimo legible en líneas
@@ -208,7 +211,7 @@ function fillHeader(fill, f) {
   ]) {
     fill.setSingle(k, f[k]);
   }
-  fill.setSingle('fecha_atencion', fmtDate(f.fecha_atencion));
+  fill.setSingle('fecha_atencion', [fmtDate(f.fecha_atencion), (f.hora_atencion || '').trim()].filter(Boolean).join(' '));
   fill.setSingle('antecedente_cirugia_detalle', f.antecedente_cirugia_detalle, { title: 'Antecedente quirúrgico' });
   fill.setSingle('antecedentes_otros', f.antecedentes_otros, { title: 'Otros antecedentes' });
   fill.setLines(
@@ -304,6 +307,16 @@ function setMetadata(doc, f, now) {
   doc.setModificationDate(now);
 }
 
+/** Agrega secciones de cumplimiento (DS 41, consentimiento, adendas) al anexo solo si tienen contenido. @param {[string, string][]} annex @param {Atencion} rec */
+function appendComplianceAnnex(annex, rec) {
+  const ds41 = patientDs41Parts(rec.f);
+  if (ds41.length) annex.push(['Datos complementarios del paciente (DS 41 / Pertinencia cultural)', ds41.join('\n')]);
+  const consent = consentLines(rec);
+  if (consent.length) annex.push(['Consentimiento informado (Ley 20.584)', consent.join('\n')]);
+  const addenda = formatAddendaLines(rec);
+  if (addenda.length) annex.push(['Adendas clínicas', addenda.join('\n')]);
+}
+
 /**
  * Rellena la plantilla con una atención.
  * @param {Uint8Array} templateBytes bytes de la plantilla PDF
@@ -330,6 +343,7 @@ export async function buildAttentionPdf(templateBytes, rec, procs, opts = {}) {
   const procsInAnnex = fillObservations(fill, f, done);
   fillPlan(fill, f);
   fillChecks(form, rec);
+  appendComplianceAnnex(annex, rec);
   form.updateFieldAppearances(font);
   if (flatten) form.flatten();
 
@@ -443,7 +457,11 @@ function drawAnnex(doc, fonts, rec, procs, sections, done) {
   y -= 20;
   page.drawLine({ start: { x: width - M - 200, y }, end: { x: width - M, y }, thickness: 0.6, color: GREY });
   y -= 12;
-  const firma = toWinAnsi([doctorName(f.medico_nombre), f.medico_rut && 'RUT ' + f.medico_rut].filter(Boolean).join(' - '));
+  const firma = toWinAnsi(
+    [doctorName(f.medico_nombre), f.medico_rut && 'RUT ' + f.medico_rut, f.medico_rnpi && 'RNPI ' + f.medico_rnpi, f.medico_especialidad]
+      .filter(Boolean)
+      .join(' - '),
+  );
   page.drawText(firma, { x: width - M - 200, y, size: 9, font });
 }
 

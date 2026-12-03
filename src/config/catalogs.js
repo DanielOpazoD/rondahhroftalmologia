@@ -119,6 +119,30 @@ export const SEXOS = [
   { key: 'O', label: 'Otro / no informa' },
 ];
 
+/** Tipo de documento de identidad (DS 41 / visitantes o personas sin RUT definitivo). */
+export const DOC_TIPOS = Object.freeze([
+  { key: 'rut', label: 'RUT' },
+  { key: 'pasaporte', label: 'Pasaporte' },
+  { key: 'provisorio', label: 'NIP / Provisorio' },
+]);
+
+/** Previsión de salud (DS 41). */
+export const PREVISIONES = Object.freeze([
+  { key: 'fonasa', label: 'FONASA' },
+  { key: 'isapre', label: 'ISAPRE' },
+  { key: 'prais', label: 'PRAIS' },
+  { key: 'particular', label: 'Particular' },
+  { key: 'otra', label: 'Otra' },
+]);
+
+/** Pertinencia cultural y pueblos originarios (Art. 7 Ley 20.584 / Hospital Hanga Roa). */
+export const PUEBLOS_ORIGINARIOS = Object.freeze([
+  { key: 'rapa_nui', label: 'Rapa Nui' },
+  { key: 'mapuche', label: 'Mapuche' },
+  { key: 'otro', label: 'Otro pueblo originario' },
+  { key: 'no', label: 'No declara' },
+]);
+
 /** Rangos plausibles de datos demográficos. */
 export const LIMITS = Object.freeze({ edadMax: 120 });
 

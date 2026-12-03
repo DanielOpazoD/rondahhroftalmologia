@@ -25,7 +25,7 @@ const isAccountEvent = (ev) => ev.startsWith('usuario.') || ev === 'cuentas.acti
 /** ¿Es un evento sobre una atención o formulario clínico? @param {string} ev */
 const isAttentionEvent = (ev) => ev.startsWith('atencion.') || ev.startsWith('formulario.');
 /** ¿Es un evento sobre una ficha de paciente? @param {string} ev */
-const isPatientEvent = (ev) => ev === 'ficha.ver' || ev.startsWith('paciente.');
+const isPatientEvent = (ev) => ev.startsWith('ficha.') || ev.startsWith('paciente.');
 
 /** «1 atención», «3 atenciones». @param {number} n */
 const attentionCount = (n) => `${n} ${n === 1 ? 'atención' : 'atenciones'}`;

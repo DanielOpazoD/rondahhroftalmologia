@@ -36,11 +36,25 @@ import { sha256 } from '../lib/sha256.js';
 import { rutKey, normalizeText, compareCode } from './format.js';
 import { unknownFields, isSafeField } from './compat.js';
 import { isClinicalFormContent } from './clinicalForms.js';
-import { VOIDED_FIELDS, isVoidedRecord } from './fields.js';
+import { VOIDED_FIELDS, LIFECYCLE_FIELDS, isVoidedRecord } from './fields.js';
+import { DOC_TIPOS, PREVISIONES, PUEBLOS_ORIGINARIOS } from '../config/catalogs.js';
 
 /** @typedef {import('../domain').Paciente} Paciente */
 /** @typedef {import('../domain').RegistroFusionable} RegistroFusionable */
 /** Fichas: lista o Map por id. @typedef {Paciente[] | Map<string, Paciente>} Fichas */
+
+/** Campos complementarios DS N° 41/2012, Ley N° 21.120 y pertinencia cultural Rapa Nui (Art. 7 Ley 20.584). */
+export const DS41_PATIENT_FIELDS = Object.freeze([
+  'paciente_nombre_social',
+  'paciente_doc_tipo',
+  'paciente_direccion',
+  'paciente_prevision',
+  'paciente_correo',
+  'paciente_ocupacion',
+  'paciente_contacto_emergencia',
+  'paciente_pueblo_originario',
+  'paciente_interprete',
+]);
 
 /** Campos de la ficha del paciente (mismos nombres que en la atención). */
 export const PATIENT_FIELDS = [
@@ -50,6 +64,7 @@ export const PATIENT_FIELDS = [
   'paciente_fnac',
   'paciente_sexo',
   'paciente_fono',
+  ...DS41_PATIENT_FIELDS,
 ];
 
 const PATIENT_SCHEMA = 1;
@@ -220,6 +235,42 @@ export function patientLabel(p) {
 }
 
 /**
+ * Etiqueta legible de un catálogo `{key, label}` ('' si no existe).
+ * @param {readonly {key: string, label: string}[]} catalog
+ * @param {string | undefined} key
+ */
+const catalogLabel = (catalog, key) => catalog.find((x) => x.key === key)?.label || '';
+
+/**
+ * Fragmentos complementarios DS 41 / pertinencia cultural del paciente (solo los registrados).
+ * Se omiten todos si están vacíos (conserva intactos registros y notas previas).
+ * @param {Record<string, string> | undefined} f
+ * @returns {string[]}
+ */
+export function patientDs41Parts(f = {}) {
+  const t = (/** @type {string | undefined} */ v) => (v || '').trim();
+  const docTipo = f.paciente_doc_tipo && f.paciente_doc_tipo !== 'rut' ? catalogLabel(DOC_TIPOS, f.paciente_doc_tipo) : '';
+  const pueblo =
+    f.paciente_pueblo_originario && f.paciente_pueblo_originario !== 'no'
+      ? catalogLabel(PUEBLOS_ORIGINARIOS, f.paciente_pueblo_originario)
+      : '';
+  /** @type {[string, string][]} */
+  const pairs = [
+    ['Nombre social', t(f.paciente_nombre_social)],
+    ['Doc.', docTipo],
+    ['Previsión', catalogLabel(PREVISIONES, f.paciente_prevision)],
+    ['Dirección', t(f.paciente_direccion)],
+    ['Correo', t(f.paciente_correo)],
+    ['Ocupación', t(f.paciente_ocupacion)],
+    ['Contacto emergencia', t(f.paciente_contacto_emergencia)],
+    ['Pueblo originario', pueblo],
+  ];
+  const out = pairs.filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}: ${v}`);
+  if (f.paciente_interprete === 'si') out.push('Requiere intérprete intercultural');
+  return out;
+}
+
+/**
  * Fichas que faltan para atenciones que apuntan a un paciente inexistente
  * (migración desde versiones sin pacientes, o atenciones recibidas de otro
  * equipo antes que su ficha). Idempotente: ids deterministas.
@@ -273,11 +324,15 @@ export function attentionsOf(records, pacienteId, { includeVoided = false } = {}
 const NON_CLINICAL = new Set([
   ...PATIENT_FIELDS,
   ...VOIDED_FIELDS,
+  ...LIFECYCLE_FIELDS,
   'paciente_edad',
   'operativo',
   'fecha_atencion',
+  'hora_atencion',
   'medico_nombre',
   'medico_rut',
+  'medico_rnpi',
+  'medico_especialidad',
   ...NAME_PARTS.map((k) => 'medico_' + k),
 ]);
 /** @param {RegistroFusionable} rec */

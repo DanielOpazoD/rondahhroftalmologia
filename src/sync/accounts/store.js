@@ -15,6 +15,7 @@ import { accountRut, USER_ID_RE, SESSION_MS } from '../../core/accounts.js';
  * @typedef {{id: string, secreto: {iv: string, ct: string}, creado: number}} TotpPendiente
  * @typedef {{
  *   id: string, rutHash: string, rol: string, admin: boolean, estado: import('./validate.js').EstadoCuenta,
+ *   expiraEn?: number | null,
  *   debeCambiar: boolean, tempExpira: number | null, sal: string, iter: number, verificador: string,
  *   envuelta: {iv: string, ct: string}, perfil: {iv: string, ct: string},
  *   totp?: TotpCuenta | null, totpPendiente?: TotpPendiente | null,

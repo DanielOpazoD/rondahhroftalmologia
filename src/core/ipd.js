@@ -19,22 +19,25 @@ function initialAge(f, hoy) {
   return f.fecha_atencion === hoy ? f.paciente_edad || '' : '';
 }
 
+/** @param {string | undefined} v */
+const str = (v) => v || '';
+
 /** @param {Pick<import('../domain').Atencion, 'f'>} rec @param {Date} [now] */
 export function ipdDefaults(rec, now = new Date()) {
   const f = rec.f;
   const clock = hospitalDateTime(now);
   return {
-    paciente_apellido_paterno: f.paciente_apellido_paterno || '',
-    paciente_apellido_materno: f.paciente_apellido_materno || '',
-    paciente_nombres: f.paciente_nombres || '',
-    profesional_apellido_paterno: f.medico_apellido_paterno || '',
-    profesional_apellido_materno: f.medico_apellido_materno || '',
-    profesional_nombres: f.medico_nombres || '',
-    paciente_rut: f.paciente_rut || '',
-    paciente_fnac: f.paciente_fnac || '',
+    paciente_apellido_paterno: str(f.paciente_apellido_paterno),
+    paciente_apellido_materno: str(f.paciente_apellido_materno),
+    paciente_nombres: str(f.paciente_nombres),
+    profesional_apellido_paterno: str(f.medico_apellido_paterno),
+    profesional_apellido_materno: str(f.medico_apellido_materno),
+    profesional_nombres: str(f.medico_nombres),
+    paciente_rut: str(f.paciente_rut),
+    paciente_fnac: str(f.paciente_fnac),
     paciente_edad: initialAge(f, clock.fecha),
-    paciente_sexo: f.paciente_sexo || '',
-    profesional_rut: f.medico_rut || '',
+    paciente_sexo: str(f.paciente_sexo),
+    profesional_rut: str(f.medico_rut),
     ...clock,
     problema: '',
     subgrupo: '',
@@ -42,7 +45,7 @@ export function ipdDefaults(rec, now = new Date()) {
     fundamentos: '',
     tratamiento: '',
     inicio_tratamiento: '',
-    especialidad: '',
+    especialidad: str(f.medico_especialidad),
     unidad: '',
     historia: '',
     folio: '',

@@ -21,6 +21,7 @@ const publicUser = (u) => ({
   rol: u.rol,
   admin: u.admin,
   estado: u.estado,
+  expiraEn: u.expiraEn ?? null,
   debeCambiar: u.debeCambiar,
   totpActivo: Boolean(u.totp),
   respaldosRestantes: u.totp ? u.totp.respaldos.length : 0,
@@ -32,8 +33,15 @@ const publicUser = (u) => ({
   bloqueadaHasta: u.bloqueadaHasta || 0,
 });
 
-/** Administradores activos. @param {Cuenta[]} users */
-const activeAdmins = (users) => users.filter((u) => u.admin && u.estado === 'activo');
+/** Administradores activos y no vencidos al instante `t`. @param {Cuenta[]} users @param {number} t */
+const activeAdmins = (users, t) => users.filter((u) => u.admin && u.estado === 'activo' && (!u.expiraEn || u.expiraEn > t));
+
+/** Motivo por el que corresponde cerrar las sesiones tras editar la cuenta, o '' si siguen válidas. @param {Cuenta} before @param {import('./validate.js').CambiosCuenta} changes @param {number} t */
+function revokeReason(before, changes, t) {
+  if (changes.estado === 'desactivado' && before.estado !== 'desactivado') return 'cuenta_desactivada';
+  if (changes.expiraEn !== undefined && changes.expiraEn !== null && changes.expiraEn <= t) return 'cuenta_expirada';
+  return '';
+}
 
 /**
  * @param {{
@@ -62,6 +70,7 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
       rol: b.rol,
       admin: b.admin === true,
       estado: 'activo',
+      expiraEn: b.expiraEn ?? null,
       debeCambiar: true,
       tempExpira: t + INITIAL_PASSWORD_HOURS * 3600_000,
       sal: b.sal,
@@ -185,7 +194,12 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
      */
     const edited = (cur) => {
       const next = { ...cur, ...valid, actualizado: t };
-      return activeAdmins(users.map((x) => (x.id === cur.id ? next : x))).length ? next : null;
+      return activeAdmins(
+        users.map((x) => (x.id === cur.id ? next : x)),
+        t,
+      ).length
+        ? next
+        : null;
     };
     const r = isUserId(b.id) ? await db.updateUser(b.id, (cur) => (valid ? edited(cur) : null)) : null;
     if (!r) return fail(404, 'no_existe', 'La cuenta no existe.');
@@ -193,7 +207,8 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     if (!r.despues) return fail(409, 'ultimo_admin', 'Debe quedar al menos un administrador activo.');
     const { changes } = v;
     const { antes: u, despues: next } = r;
-    if (changes.estado === 'desactivado' && u.estado !== 'desactivado') await db.closeSessionsOf(u.id, 'cuenta_desactivada');
+    const reason = revokeReason(u, changes, t);
+    if (reason) await db.closeSessionsOf(u.id, reason);
     const campos = Object.keys(changes).filter(
       (k) => JSON.stringify(changes[/** @type {keyof typeof changes} */ (k)]) !== JSON.stringify(u[/** @type {keyof Cuenta} */ (k)]),
     );
@@ -250,7 +265,7 @@ export function createAdmin({ db, keys, attempts, now, rand }) {
     if (!isCredentials(c)) throw new Error('Credenciales inválidas');
     if (u) {
       const r = await db.updateUser(uid, (cur) =>
-        withInitialPassword({ ...cur, admin: true, estado: 'activo', totp: null, totpPendiente: null }, c, t),
+        withInitialPassword({ ...cur, admin: true, estado: 'activo', expiraEn: null, totp: null, totpPendiente: null }, c, t),
       );
       if (!r) throw new Error('La cuenta ya no existe');
       await attempts.clear('cuenta', uid);

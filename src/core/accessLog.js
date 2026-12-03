@@ -21,6 +21,7 @@ export const EVENT_INFO = Object.freeze({
   'sesion.bloqueo': { label: 'Bloqueó la pantalla', group: 'sesiones' },
   'sesion.desbloqueo': { label: 'Desbloqueó la pantalla', group: 'sesiones' },
   'ficha.ver': { label: 'Abrió la ficha', group: 'lecturas' },
+  'ficha.copia_paciente': { label: 'Emitió expediente íntegro del paciente', group: 'lecturas' },
   'paciente.crear': { label: 'Ingresó un paciente', group: 'escrituras' },
   'paciente.editar': { label: 'Editó datos del paciente', group: 'escrituras' },
   'paciente.unir': { label: 'Unió fichas duplicadas', group: 'escrituras' },
@@ -28,6 +29,9 @@ export const EVENT_INFO = Object.freeze({
   'atencion.ver': { label: 'Abrió la atención', group: 'lecturas' },
   'atencion.pdf': { label: 'Descargó el PDF', group: 'lecturas' },
   'atencion.nota': { label: 'Copió la nota', group: 'lecturas' },
+  'atencion.cerrar': { label: 'Cerró la atención clínica', group: 'escrituras' },
+  'atencion.adenda': { label: 'Agregó una adenda clínica', group: 'escrituras' },
+  'atencion.eloisa': { label: 'Marcó atención volcada a Eloísa', group: 'escrituras' },
   'atencion.anular': { label: 'Anuló la atención', group: 'escrituras' },
   'atencion.eliminar': { label: 'Eliminó un preingreso', group: 'escrituras' },
   'formulario.ges': { label: 'Emitió constancia GES', group: 'lecturas' },
@@ -50,6 +54,7 @@ export const EVENT_INFO = Object.freeze({
   'usuario.recuperar': { label: 'Recuperó una cuenta de administrador (con la contraseña del equipo)', group: 'administracion' },
   'auditoria.ver': { label: 'Consultó el registro de accesos', group: 'administracion' },
   'auditoria.exportar': { label: 'Descargó el registro de accesos (Excel)', group: 'administracion' },
+  'operativo.purgar': { label: 'Ejecutó purga controlada (registros en Eloísa)', group: 'administracion' },
 });
 
 export const GROUPS = Object.freeze([
@@ -107,6 +112,7 @@ export function sessionRows(sesiones, { userName, uid = '', now = Date.now() }) 
     bloqueo: 'bloqueó la pantalla',
     cierre: 'cerró la app',
     cuenta_desactivada: 'cuenta desactivada',
+    cuenta_expirada: 'cuenta de ronda vencida',
     clave_restablecida: 'clave restablecida',
     totp_restablecido: '2FA restablecido',
   });

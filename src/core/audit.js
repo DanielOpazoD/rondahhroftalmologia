@@ -9,7 +9,7 @@
  * se sincroniza cifrado como cualquier otro dato. Dos equipos que agregan
  * entradas a la vez se fusionan por UNIÓN (nunca se pierde una entrada).
  */
-import { flatten } from './fields.js';
+import { flatten, ADDENDUM_PREFIX } from './fields.js';
 import { ANTECEDENTES, SOLICITADOS, DIAGNOSTICOS, ETIQUETAS, ETIQUETAS_PROC } from '../specialties/activa/config.js';
 
 const CHECK_LABELS = Object.fromEntries([
@@ -18,12 +18,36 @@ const CHECK_LABELS = Object.fromEntries([
   ...DIAGNOSTICOS.map((d) => [d.key, 'Dx ' + d.label]),
 ]);
 
-/** Etiquetas de campos de sistema que no son inputs del formulario (anulación lógica). @type {Record<string, string>} */
+/** Etiquetas de campos de sistema y cumplimiento (ciclo clínico, DS 41, consentimiento). @type {Record<string, string>} */
 const SYSTEM_LABELS = {
   anulada_en: 'Anulada el',
   anulada_motivo: 'Motivo de anulación',
   anulada_por: 'Anulada por',
   anulada_por_id: 'ID quien anuló',
+  cerrada_en: 'Cerrada el',
+  cerrada_por: 'Cerrada por',
+  cerrada_por_id: 'ID quien cerró',
+  eloisa_en: 'Volcada a Eloísa el',
+  eloisa_por: 'Conciliada por',
+  eloisa_por_id: 'ID quien concilió',
+  eloisa_folio: 'Folio / episodio Eloísa',
+  hora_atencion: 'Hora de atención',
+  medico_rnpi: 'RNPI profesional',
+  medico_especialidad: 'Especialidad / título',
+  paciente_nombre_social: 'Nombre social',
+  paciente_doc_tipo: 'Tipo de documento',
+  paciente_direccion: 'Dirección',
+  paciente_prevision: 'Previsión',
+  paciente_correo: 'Correo electrónico',
+  paciente_ocupacion: 'Ocupación',
+  paciente_contacto_emergencia: 'Contacto de emergencia',
+  paciente_pueblo_originario: 'Pueblo originario',
+  paciente_interprete: 'Requiere intérprete intercultural',
+  consentimiento_estado: 'Consentimiento informado',
+  consentimiento_procedimiento: 'Procedimiento informado',
+  consentimiento_fecha: 'Fecha de consentimiento',
+  consentimiento_representante: 'Representante legal / acompañante',
+  consentimiento_obs: 'Observaciones de consentimiento',
 };
 
 /** Etiqueta de un campo de formulario clínico. @param {RegExpExecArray} form */
@@ -35,6 +59,10 @@ function clinicalFormLabel(form) {
   return `${title} · ${label.charAt(0).toUpperCase() + label.slice(1)}`;
 }
 
+/** Nombre legible de un campo `f.<key>`. @param {string} key */
+const fieldLabel = (key) =>
+  key.startsWith(ADDENDUM_PREFIX) ? 'Adenda clínica' : SYSTEM_LABELS[key] || /** @type {Record<string, string>} */ (ETIQUETAS)[key] || key;
+
 /**
  * Nombre legible de una ruta de campo.
  * @param {string} path p. ej. 'f.od_pio', 'checks.diagnostico_rdp', 'proc.t_aplan.od'
@@ -43,10 +71,7 @@ function clinicalFormLabel(form) {
 export function auditLabel(path, procs = []) {
   const form = /^f\.form_(ges|ipd|receta)_(.+)$/.exec(path);
   if (form) return clinicalFormLabel(form);
-  if (path.startsWith('f.')) {
-    const key = path.slice(2);
-    return SYSTEM_LABELS[key] || /** @type {Record<string, string>} */ (ETIQUETAS)[key] || key;
-  }
+  if (path.startsWith('f.')) return fieldLabel(path.slice(2));
   if (path.startsWith('checks.')) return CHECK_LABELS[path.slice(7)] || path.slice(7);
   if (path === 'cat') return 'Catarata (ojo)';
   if (path === 'pacienteId') return 'Paciente (vínculo)';
@@ -233,7 +258,16 @@ export function mergeAuditDocs(a, b) {
 export function shortValue(v, max = 40) {
   if (v === undefined || v === null || v === '') return 'vacío';
   if (v === true) return 'sí';
-  const s = String(v).replace(/\s+/g, ' ');
+  let raw = String(v);
+  if (raw.startsWith('{"at":')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.texto === 'string') raw = parsed.texto;
+    } catch {
+      /* texto común */
+    }
+  }
+  const s = raw.replace(/\s+/g, ' ');
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }
 

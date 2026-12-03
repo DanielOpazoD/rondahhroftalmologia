@@ -3,7 +3,9 @@
  * otra del mismo paciente, recibir cambios de otro equipo y eliminar.
  */
 import { blankRecord, normalizeRecord, validateRecord, findDuplicate, isVoidedRecord, voidRecord } from '../../core/record.js';
-import { fmtDate } from '../../core/format.js';
+import { isClosedRecord, isImmutableRecord } from '../../core/fields.js';
+import { closeRecord, addAddendum, markEloisa } from '../../core/lifecycle.js';
+import { fmtDate, hospitalDateTime } from '../../core/format.js';
 import { nameParts, NAME_PARTS } from '../../core/names.js';
 import { mergeRecords } from '../../core/merge.js';
 import { isAttended } from '../../core/patient.js';
@@ -94,8 +96,8 @@ function refreshAfterSave(ctx, auto, warnings) {
   if (!auto) toastSaved(warnings);
 }
 
-/** ¿Hay una atención activa y editable (no anulada) lista para guardar? @param {import("../context.js").AppContext} ctx */
-const canSaveCurrent = (ctx) => hasActiveAttention(ctx.rec) && !isVoidedRecord(ctx.rec);
+/** ¿Hay una atención activa y editable (ni anulada ni cerrada) lista para guardar? @param {import("../context.js").AppContext} ctx */
+const canSaveCurrent = (ctx) => hasActiveAttention(ctx.rec) && !isImmutableRecord(ctx.rec);
 
 /**
  * @param {import("../context.js").AppContext} ctx contexto de la aplicación (ver ui/context.js)
@@ -143,7 +145,14 @@ export function attentionActions(ctx, store) {
         ...ctx.author(),
       });
       if (entry) store.addAuditEntry(rec.id, entry);
-      store.saveMedico({ n: rec.f.medico_nombre, r: rec.f.medico_rut, op: rec.f.operativo, ...nameParts(rec.f, 'medico_') });
+      store.saveMedico({
+        n: rec.f.medico_nombre,
+        r: rec.f.medico_rut,
+        rnpi: rec.f.medico_rnpi,
+        esp: rec.f.medico_especialidad,
+        op: rec.f.operativo,
+        ...nameParts(rec.f, 'medico_'),
+      });
       store.saveDraft(rec);
     });
     if (!ok) return false;
@@ -266,15 +275,7 @@ export function attentionActions(ctx, store) {
       if (ctx.dirty && ctx.rec.id !== id && !(await confirmDiscard('abrir otra atención'))) return;
       ctx.loadIntoForm(r);
       ctx.accounts?.event('atencion.ver', id);
-      // Paciente preingresado sin médico: se propone el médico habitual de este equipo.
-      const remembered = store.loadMedico();
-      if (!isVoidedRecord(ctx.rec) && !isAttended(ctx.rec) && !ctx.rec.f.medico_nombre && remembered.n) {
-        ctx.rec.f.medico_nombre = remembered.n;
-        ctx.rec.f.medico_rut = remembered.r || '';
-        for (const k of NAME_PARTS) delete ctx.rec.f['medico_' + k];
-        Object.assign(ctx.rec.f, Object.fromEntries(Object.entries(nameParts(remembered)).map(([k, v]) => ['medico_' + k, v])));
-        ctx.changed();
-      }
+      prefillUnattended(ctx, store);
       ctx.showTab('t-at');
       scrollTo(0, 0);
     },
@@ -288,7 +289,7 @@ export function attentionActions(ctx, store) {
     joinExisting(id, { silent = false } = {}) {
       /** @type {Atencion | undefined} */
       const existing = ctx.records.find((/** @type {Atencion} */ r) => r.id === id);
-      if (!existing || isVoidedRecord(existing)) return;
+      if (!existing || isImmutableRecord(existing)) return;
       ctx.rec = normalizeRecord(mergeRecords(existing, { ...ctx.rec, id: existing.id, created: existing.created }));
       ctx.snap = structuredClone(ctx.rec);
       ctx.dirty = true;
@@ -307,8 +308,8 @@ export function attentionActions(ctx, store) {
      */
     absorbRemote(fresh) {
       const before = ctx.rec;
-      if (!ctx.dirty || isVoidedRecord(fresh)) {
-        if (isVoidedRecord(fresh)) ctx.persist(() => store.saveDraft(fresh));
+      if (!ctx.dirty || isImmutableRecord(fresh)) {
+        if (isImmutableRecord(fresh)) ctx.persist(() => store.saveDraft(fresh));
         ctx.loadIntoForm(fresh);
       } else {
         ctx.rec = normalizeRecord(mergeRecords(fresh, ctx.rec));
@@ -351,5 +352,164 @@ export function attentionActions(ctx, store) {
       }
       await deleteUnattended(r);
     },
+
+    /** Cierra clínicamente la atención actual (inmutable; solo admite adendas fechadas). */
+    async closeCurrentRecord() {
+      const cur = /** @type {Atencion} */ (ctx.rec);
+      if (!cur.id || isImmutableRecord(cur)) return false;
+      if (!isAttended(cur)) {
+        toast('Registra al menos un dato clínico antes de cerrar la atención.', 3500);
+        return false;
+      }
+      if (ctx.dirty && !(await saveNow())) return false;
+      const ok = await uiConfirm({
+        title: 'Cerrar atención clínica',
+        message:
+          'Al cerrar la atención los campos clínicos quedan en solo lectura. Después podrás agregar adendas fechadas y firmadas sin alterar el registro original.',
+        okLabel: 'Cerrar atención',
+      });
+      if (!ok) return false;
+      await ctx.ensureUser();
+      return persistLifecycleUpdate(ctx, store, {
+        before: /** @type {AtencionGuardada} */ (ctx.rec),
+        tipo: 'cerrada',
+        event: 'atencion.cerrar',
+        toastMsg: 'Atención cerrada (solo lectura; admite adendas)',
+        transform: (r, author, at) =>
+          closeRecord(r, { autor: author.autor || author.equipo, autorId: author.autorId || author.equipoId, at }),
+      });
+    },
+
+    /** Abre el diálogo para agregar una adenda clínica fechada y firmada a la atención actual. */
+    addAddendumToCurrent() {
+      const cur = /** @type {Atencion} */ (ctx.rec);
+      if (!cur.id || isVoidedRecord(cur)) return;
+      openDialog({
+        title: 'Agregar adenda clínica',
+        okLabel: 'Guardar adenda',
+        fields: [
+          {
+            id: 'texto',
+            label: 'Texto de la adenda (se agrega fechada y firmada sin alterar el registro original)',
+            placeholder: 'Ej. Se corrige lateralidad de indicación / resultado de examen complementario',
+          },
+        ],
+        onSave: (v) => {
+          if ((v.texto || '').trim().length < 4) return 'Escribe el texto de la adenda (al menos 4 caracteres).';
+          setTimeout(() => {
+            void (async () => {
+              await ctx.ensureUser();
+              const latest = /** @type {AtencionGuardada | undefined} */ (ctx.records.find((x) => x.id === cur.id));
+              if (!latest) return;
+              persistLifecycleUpdate(ctx, store, {
+                before: latest,
+                tipo: 'adenda',
+                event: 'atencion.adenda',
+                toastMsg: 'Adenda clínica agregada',
+                transform: (r, author, at) =>
+                  addAddendum(r, { texto: v.texto, autor: author.autor || author.equipo, autorId: author.autorId || author.equipoId, at }),
+              });
+            })();
+          }, 0);
+          return null;
+        },
+      });
+    },
+
+    /** Abre el diálogo para marcar la atención actual como volcada a la ficha oficial Eloísa. */
+    markCurrentEloisa() {
+      const cur = /** @type {Atencion} */ (ctx.rec);
+      if (!cur.id || isVoidedRecord(cur)) return;
+      if (!isAttended(cur)) {
+        toast('Solo se concilian en Eloísa las atenciones con datos clínicos.', 3500);
+        return;
+      }
+      openDialog({
+        title: cur.f.eloisa_en ? 'Actualizar conciliación Eloísa' : 'Marcar como volcada a Eloísa',
+        okLabel: 'Guardar conciliación',
+        fields: [
+          {
+            id: 'folio',
+            label: 'Folio o N° episodio en Eloísa (opcional)',
+            value: cur.f.eloisa_folio || '',
+            placeholder: 'Ej. EPI-2026-00412',
+          },
+        ],
+        onSave: (v) => {
+          setTimeout(() => {
+            void (async () => {
+              if (ctx.dirty && !isClosedRecord(ctx.rec) && !(await saveNow())) return;
+              await ctx.ensureUser();
+              const latest = /** @type {AtencionGuardada | undefined} */ (ctx.records.find((x) => x.id === cur.id));
+              if (!latest) return;
+              persistLifecycleUpdate(ctx, store, {
+                before: latest,
+                tipo: 'eloisa',
+                event: 'atencion.eloisa',
+                toastMsg: 'Conciliación con Eloísa registrada',
+                transform: (r, author, at) =>
+                  markEloisa(r, { folio: v.folio, autor: author.autor || author.equipo, autorId: author.autorId || author.equipoId, at }),
+              });
+            })();
+          }, 0);
+          return null;
+        },
+      });
+    },
   };
+}
+
+/** Completa hora clínica (Rapa Nui) y médico habitual al abrir un preingreso sin datos clínicos. @param {import("../context.js").AppContext} ctx @param {ReturnType<import('../../storage/store.js').createStore>} store */
+function prefillUnattended(ctx, store) {
+  if (isImmutableRecord(ctx.rec) || isAttended(ctx.rec)) return;
+  const remembered = store.loadMedico();
+  let touched = false;
+  if (!ctx.rec.f.hora_atencion) {
+    ctx.rec.f.hora_atencion = hospitalDateTime().hora;
+    touched = true;
+  }
+  if (!ctx.rec.f.medico_nombre && remembered.n) {
+    Object.assign(ctx.rec.f, {
+      medico_nombre: remembered.n,
+      medico_rut: remembered.r || '',
+      medico_rnpi: remembered.rnpi || '',
+      medico_especialidad: remembered.esp || '',
+    });
+    for (const k of NAME_PARTS) delete ctx.rec.f['medico_' + k];
+    Object.assign(ctx.rec.f, Object.fromEntries(Object.entries(nameParts(remembered)).map(([k, v]) => ['medico_' + k, v])));
+    touched = true;
+  }
+  if (touched) ctx.changed();
+}
+
+/**
+ * Persiste una transición de ciclo de vida (cierre, adenda, conciliación Eloísa),
+ * actualiza bitácora, emite evento de auditoría y recarga el formulario.
+ * @param {import("../context.js").AppContext} ctx
+ * @param {ReturnType<import('../../storage/store.js').createStore>} store
+ * @param {{
+ *   before: AtencionGuardada,
+ *   tipo: import('../../domain').AuditEntry['tipo'],
+ *   event: string,
+ *   toastMsg: string,
+ *   transform: (r: AtencionGuardada, author: ReturnType<import("../context.js").AppContext['author']>, at: number) => Atencion,
+ * }} o
+ */
+function persistLifecycleUpdate(ctx, store, { before, tipo, event, toastMsg, transform }) {
+  const at = clock.tick();
+  const author = ctx.author();
+  const next = /** @type {AtencionGuardada} */ (transform(before, author, at));
+  const done = ctx.persist(() => {
+    ctx.records = store.upsertRecord(next);
+    const entry = makeAuditEntry({ tipo, before, after: next, at, ...author });
+    if (entry) store.addAuditEntry(next.id, entry);
+    if (ctx.rec.id === next.id) store.saveDraft(next);
+  });
+  if (!done) return false;
+  ctx.accounts?.event(event, next.id);
+  ctx.sync?.schedule();
+  if (ctx.rec.id === next.id) ctx.loadIntoForm(next);
+  ctx.emit(TOPICS.DATOS);
+  toast(toastMsg);
+  return true;
 }

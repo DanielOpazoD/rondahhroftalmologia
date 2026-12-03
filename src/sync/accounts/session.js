@@ -38,6 +38,9 @@ export function createSessionActions({ db, keys, now }) {
     if (!user || user.estado !== 'activo') {
       return { ok: false, response: fail(403, 'cuenta_desactivada', 'Tu cuenta está desactivada. Habla con un administrador.') };
     }
+    if (user.expiraEn && user.expiraEn <= t) {
+      return { ok: false, response: fail(403, 'cuenta_expirada', 'Tu cuenta de ronda venció. Pide a un administrador que la renueve.') };
+    }
     if (ses.fin) return { ok: false, response: expired };
     if (t - ses.ultimo > 60_000) await db.putSession(p.s, { ...ses, ultimo: t });
     return { ok: true, user, sid: p.s, mustChange: Boolean(user.debeCambiar), mustSetup2fa: !user.totp };

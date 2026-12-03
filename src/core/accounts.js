@@ -96,12 +96,13 @@ export function passwordProblem(password, { rut, current } = {}) {
 
 /**
  * Estado de una cuenta para entrar.
- * @param {{estado?: string, debeCambiar?: boolean, tempExpira?: number | null, bloqueadaHasta?: number}} u
+ * @param {{estado?: string, expiraEn?: number | null, debeCambiar?: boolean, tempExpira?: number | null, bloqueadaHasta?: number}} u
  * @param {number} now
- * @returns {'ok' | 'desactivada' | 'bloqueada' | 'clave_inicial_vencida'}
+ * @returns {'ok' | 'desactivada' | 'expirada' | 'bloqueada' | 'clave_inicial_vencida'}
  */
 export function loginState(u, now) {
   if (u.estado !== 'activo') return 'desactivada';
+  if (u.expiraEn && u.expiraEn <= now) return 'expirada';
   if (u.bloqueadaHasta && u.bloqueadaHasta > now) return 'bloqueada';
   if (u.debeCambiar && u.tempExpira && u.tempExpira < now) return 'clave_inicial_vencida';
   return 'ok';

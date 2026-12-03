@@ -3007,8 +3007,30 @@
   body.perm-sin-ajustes [data-perm~='ajustes'],
   #atWork.voided-ro #bSave,
   #atWork.voided-ro #attAdd,
-  #atWork.voided-ro #attList [data-a='del'] {
+  #atWork.voided-ro #attList [data-a='del'],
+  #atWork.closed-ro #bSave {
     display: none;
+  }
+  .lifecyclebar {
+    margin: 0 0 7px;
+    padding: 6px 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    align-items: center;
+  }
+  .state.done {
+    color: var(--ok-text);
+    background: var(--ok-soft);
+  }
+  .ds41-details {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--line);
+  }
+  .ds41-details summary {
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
   }
   .voided-list {
     margin-top: 10px;

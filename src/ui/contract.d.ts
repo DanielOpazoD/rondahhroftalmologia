@@ -25,6 +25,12 @@ export interface AttentionActions {
   /** Carga una atención guardada en el formulario (sin cambios pendientes). */
   loadIntoForm(r: Atencion): void;
   deleteRecord(id: string): Promise<void>;
+  /** Cierra clínicamente la atención actual (inmutable; admite adendas). */
+  closeCurrentRecord(): Promise<boolean>;
+  /** Abre el diálogo para agregar una adenda clínica fechada y firmada. */
+  addAddendumToCurrent(): void;
+  /** Abre el diálogo para marcar la atención actual como volcada a Eloísa. */
+  markCurrentEloisa(): void;
 }
 
 /** Fichas de pacientes: ingreso, unir, eliminar y editar (actions/patients.js). */
@@ -57,10 +63,11 @@ export interface CatalogActions {
   deleteCatalog(kind: 'medico' | 'operativo', id: string): void;
 }
 
-/** PDF, nota y clave de seudonimización (actions/outputs.js). */
+/** PDF, nota, expediente íntegro y clave de seudonimización (actions/outputs.js). */
 export interface OutputActions {
   downloadPdf(atencion: Atencion | AtencionEnBlanco, button: HTMLButtonElement): Promise<void>;
   copyNote(rec: Atencion | AtencionEnBlanco): Promise<void>;
+  exportPatientDossier(pacienteId: string, button: HTMLButtonElement): Promise<void>;
   ensureSecret(): string;
 }
 

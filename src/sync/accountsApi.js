@@ -8,7 +8,7 @@ import { SyncHttpError } from './client.js';
 /** Cifrado hecho en un PC (perfil o clave envuelta). @typedef {{iv: string, ct: string}} Sellado */
 /**
  * Cuenta tal como la entrega el servidor: sin secretos y con el perfil cifrado.
- * @typedef {{id: string, rol: string, admin: boolean, estado: 'activo' | 'desactivado', debeCambiar: boolean,
+ * @typedef {{id: string, rol: string, admin: boolean, estado: 'activo' | 'desactivado', expiraEn?: number | null, debeCambiar: boolean,
  *   totpActivo?: boolean, respaldosRestantes?: number, tempExpira: number | null, perfil: Sellado, creado: number,
  *   actualizado: number, ultimoIngreso: number | null, bloqueadaHasta: number}} CuentaPublica
  */

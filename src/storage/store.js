@@ -22,8 +22,8 @@ export class StorageError extends Error {}
 /** @typedef {import('../core/errlog.js').ErrorEntry} ErrorEntry */
 /** @typedef {import('../sync/accountSession.js').CuentaLocal} CuentaLocal */
 /**
- * Médico y operativo recordados en este equipo (nombre, RUT, operativo y partes del nombre).
- * @typedef {{n?: string, r?: string, op?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} MedicoRecordado
+ * Médico y operativo recordados en este equipo (nombre, RUT, RNPI, especialidad, operativo y partes del nombre).
+ * @typedef {{n?: string, r?: string, op?: string, rnpi?: string, esp?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} MedicoRecordado
  */
 /** Evento del registro de accesos pendiente de enviar (ver sync/accountSession.js). @typedef {{ev: string, obj?: string, n?: number, at: number, off?: boolean}} EventoPendiente */
 /**

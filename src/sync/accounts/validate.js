@@ -12,11 +12,11 @@ import { isObject } from '../crypto.js';
 /** @typedef {{sal: string, iter: number, acceso: string, envuelta: Sellado}} Credenciales  de una clave, calculadas en el PC */
 /**
  * Alta de una cuenta, validada. `rut` es un RUT válido (accountRut lo normaliza).
- * @typedef {Credenciales & {id: string, rut: unknown, rol: string, perfil: Sellado, admin?: unknown}} AltaCuenta
+ * @typedef {Credenciales & {id: string, rut: unknown, rol: string, perfil: Sellado, admin?: unknown, expiraEn?: number | null}} AltaCuenta
  */
 /** @typedef {{rut: unknown, acceso: string}} Ingreso  cuerpo de `entrar`, validado */
 /** @typedef {'activo' | 'desactivado'} EstadoCuenta */
-/** @typedef {{rol?: string, admin?: boolean, estado?: EstadoCuenta, perfil?: Sellado}} CambiosCuenta */
+/** @typedef {{rol?: string, admin?: boolean, estado?: EstadoCuenta, perfil?: Sellado, expiraEn?: number | null}} CambiosCuenta */
 /**
  * Evento de lectura informado por la app, ya validado.
  * @typedef {{ev: string, obj: string | undefined, n: number | undefined, at: number | undefined, off: true | undefined}} EventoCliente
@@ -25,6 +25,7 @@ import { isObject } from '../crypto.js';
 /** Eventos que puede informar la app (los demás los registra el servidor). */
 export const CLIENT_EVENTS = Object.freeze([
   'ficha.ver',
+  'ficha.copia_paciente',
   'paciente.crear',
   'paciente.editar',
   'paciente.unir',
@@ -32,6 +33,9 @@ export const CLIENT_EVENTS = Object.freeze([
   'atencion.ver',
   'atencion.pdf',
   'atencion.nota',
+  'atencion.cerrar',
+  'atencion.adenda',
+  'atencion.eloisa',
   'atencion.anular',
   'atencion.eliminar',
   'formulario.ges',
@@ -44,6 +48,7 @@ export const CLIENT_EVENTS = Object.freeze([
   'exportar.pdfs',
   'exportar.correspondencia',
   'auditoria.exportar',
+  'operativo.purgar',
   'respaldo.descargar',
   'respaldo.importar',
   'sesion.bloqueo',
@@ -119,6 +124,9 @@ export const isCredentials = (c) =>
  */
 export const isLogin = (b) => Boolean(accountRut(b.rut)) && typeof b.acceso === 'string' && HEX64.test(b.acceso);
 
+/** Fecha de vencimiento opcional de cuenta temporal (null o epoch ms positivo). @param {unknown} v @returns {v is number | null} */
+const isExpiry = (v) => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v > 0);
+
 /**
  * Validación común de un alta (crear una cuenta o el primer administrador).
  * @param {unknown} b
@@ -129,12 +137,13 @@ export function newAccountData(b) {
   if (!accountRut(b.rut)) return { error: 'RUT inválido' };
   if (!oneOf(ROLE_KEYS, b.rol)) return { error: 'Profesión inválida' };
   if (!isSealed(b.perfil)) return { error: 'Perfil inválido' };
+  if (b.expiraEn !== undefined && !isExpiry(b.expiraEn)) return { error: 'Fecha de vencimiento inválida' };
   if (!isCredentials(b)) return { error: 'Credenciales inválidas' };
   return { alta: /** @type {AltaCuenta} */ (b) };
 }
 
 /**
- * Cambios pedidos a una cuenta (profesión, administrador, estado, perfil), validados.
+ * Cambios pedidos a una cuenta (profesión, administrador, estado, perfil, vencimiento), validados.
  * @param {Record<string, unknown>} b
  * @returns {{changes: CambiosCuenta} | {error: string}}
  */
@@ -153,6 +162,10 @@ export function accountChanges(b) {
   if (b.perfil !== undefined) {
     if (!isSealed(b.perfil)) return { error: 'Perfil inválido' };
     changes.perfil = b.perfil;
+  }
+  if (b.expiraEn !== undefined) {
+    if (!isExpiry(b.expiraEn)) return { error: 'Fecha de vencimiento inválida' };
+    changes.expiraEn = b.expiraEn;
   }
   return { changes };
 }

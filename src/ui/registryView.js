@@ -5,8 +5,17 @@
  */
 import { SEXOS } from '../config/catalogs.js';
 import { fmtDate, normalizeText, cleanRut, ageAt, isIsoDate, todayIso, isValidRut, compareCode, compareEs } from '../core/format.js';
-import { isAttended, patientLabel, isCanonicalPatient, findDuplicatePairs, isDeletedPatient, patientsById } from '../core/patient.js';
+import {
+  isAttended,
+  patientLabel,
+  patientDs41Parts,
+  isCanonicalPatient,
+  findDuplicatePairs,
+  isDeletedPatient,
+  patientsById,
+} from '../core/patient.js';
 import { activeRecords, isVoidedRecord } from '../core/record.js';
+import { isClosedRecord, isInEloisa } from '../core/fields.js';
 import { diagnosesList, proceduresDone } from '../specialties/activa/index.js';
 import { $, dataOf } from './dom.js';
 import { html, setHtml, join } from './html.js';
@@ -31,6 +40,8 @@ const PAGE = 500;
 let shown = PAGE;
 /** Filtro rápido: solo pacientes con alguna atención pendiente («Por atender»). */
 let onlyPending = false;
+/** Filtro rápido: solo pacientes con atenciones clínicas aún no marcadas como volcadas a Eloísa. */
+let onlyPendingEloisa = false;
 
 /** Fecha YYYY-MM-DD para ordenar una ficha sin atenciones (la de creación/edición). @param {Paciente} p */
 const patientDate = (p) => (p.updated || p.created ? new Date(p.updated || p.created).toISOString().slice(0, 10) : '');
@@ -39,11 +50,17 @@ const patientDate = (p) => (p.updated || p.created ? new Date(p.updated || p.cre
 export function initRegistryView(ctx) {
   ctx.openPatientId = null;
   onlyPending = false;
+  onlyPendingEloisa = false;
   // Una búsqueda o un operativo nuevos vuelven a la primera página.
   $('#regSearch').addEventListener('input', () => ((shown = PAGE), renderRegistry(ctx)));
   $('#regOp').addEventListener('change', () => ((shown = PAGE), renderRegistry(ctx)));
   $('#regPend').addEventListener('click', () => {
     onlyPending = !onlyPending;
+    shown = PAGE;
+    renderRegistry(ctx);
+  });
+  $('#regEloisa').addEventListener('click', () => {
+    onlyPendingEloisa = !onlyPendingEloisa;
     shown = PAGE;
     renderRegistry(ctx);
   });
@@ -64,6 +81,8 @@ export function initRegistryView(ctx) {
     }
     if (closestTo(e, '#patNew')) return ctx.openPatientId && openNewAttentionDialog(ctx, ctx.openPatientId);
     if (closestTo(e, '#patEdit')) return ctx.openPatientId && ctx.editPatient(ctx.openPatientId);
+    const dossierBtn = /** @type {HTMLButtonElement | null} */ (closestTo(e, '#patDossier'));
+    if (dossierBtn && ctx.openPatientId) return void ctx.exportPatientDossier(ctx.openPatientId, dossierBtn);
     if (closestTo(e, '#patDel')) return ctx.openPatientId && void ctx.deletePatient(ctx.openPatientId);
     attentionAction(
       ctx,
@@ -106,7 +125,11 @@ function matchesQuery(p, q) {
   if (!q) return true;
   const nq = normalizeText(q);
   const rq = cleanRut(q);
-  return normalizeText(p.f?.paciente_nombre).includes(nq) || (rq.length >= 3 && cleanRut(p.f?.paciente_rut).includes(rq));
+  return (
+    normalizeText(p.f?.paciente_nombre).includes(nq) ||
+    normalizeText(p.f?.paciente_nombre_social).includes(nq) ||
+    (rq.length >= 3 && cleanRut(p.f?.paciente_rut).includes(rq))
+  );
 }
 
 /**
@@ -157,6 +180,7 @@ function revealPatient(ctx, id) {
   $('#regSearch').value = '';
   $('#regOp').value = '';
   onlyPending = false;
+  onlyPendingEloisa = false;
   shown = PAGE;
   ctx.openPatientId = null;
   togglePatient(ctx, id);
@@ -171,16 +195,30 @@ function focusPatient(id) {
 }
 
 /**
- * Actualiza el chip «Por atender» y el contador complementario según los pendientes visibles.
+ * Actualiza los chips «Por atender» y «Sin Eloísa» y el contador complementario.
  * @param {number} pendingCount
+ * @param {number} eloisaPendingCount
  */
-function renderPendingFilter(pendingCount) {
+function renderPendingFilter(pendingCount, eloisaPendingCount) {
   const btn = $('#regPend');
   btn.hidden = !pendingCount && !onlyPending;
   btn.classList.toggle('on', onlyPending);
   btn.setAttribute('aria-pressed', String(onlyPending));
   btn.textContent = pendingCount ? `Por atender · ${pendingCount}` : 'Por atender';
+  const elBtn = $('#regEloisa');
+  elBtn.hidden = !eloisaPendingCount && !onlyPendingEloisa;
+  elBtn.classList.toggle('on', onlyPendingEloisa);
+  elBtn.setAttribute('aria-pressed', String(onlyPendingEloisa));
+  elBtn.textContent = eloisaPendingCount ? `Sin Eloísa · ${eloisaPendingCount}` : 'Sin Eloísa';
   $('#regPendInfo').textContent = pendingCount ? ` · ${pendingCount} por atender` : '';
+}
+
+/** ¿El paciente pasa los filtros activos (búsqueda, pendientes y sin Eloísa)? @param {{p: Paciente, recs: AtencionGuardada[]}} row @param {string} q */
+function passesFilters({ p, recs }, q) {
+  if (!matchesQuery(p, q)) return false;
+  if (onlyPending && !recs.some((r) => !isAttended(r))) return false;
+  if (onlyPendingEloisa && !recs.some((r) => isAttended(r) && !isInEloisa(r))) return false;
+  return true;
 }
 
 /**
@@ -222,10 +260,9 @@ export function renderRegistry(ctx) {
     .map((p) => ({ p, recs: groups.get(p.id) || [] }));
   const inOp = active.filter(({ recs }) => !op || recs.some((r) => r.f.operativo === op));
   const pendingTotal = inOp.filter(({ recs }) => recs.some((r) => !isAttended(r))).length;
-  renderPendingFilter(pendingTotal);
-  const patients = inOp
-    .filter(({ p, recs }) => matchesQuery(p, q) && (!onlyPending || recs.some((r) => !isAttended(r))))
-    .sort(comparePatients);
+  const eloisaPendingTotal = inOp.filter(({ recs }) => recs.some((r) => isAttended(r) && !isInEloisa(r))).length;
+  renderPendingFilter(pendingTotal, eloisaPendingTotal);
+  const patients = inOp.filter((row) => passesFilters(row, q)).sort(comparePatients);
   $('#regCount').textContent = String(patients.length);
   // La ficha desplegada siempre se dibuja, aunque esté más allá de las páginas mostradas.
   const openAt = ctx.openPatientId ? patients.findIndex(({ p }) => p.id === ctx.openPatientId) : -1;
@@ -268,6 +305,7 @@ function patientMeta(p) {
     f.paciente_rut && html`RUT${rutMark(f.paciente_rut)}`,
     f.paciente_fnac && html`Nac. ${fmtDate(f.paciente_fnac)}`,
     f.paciente_fono && html`Fono ${f.paciente_fono}`,
+    ...patientDs41Parts(f),
   ].filter(Boolean);
 }
 
@@ -367,6 +405,7 @@ function patientDetail(ctx, p, recs, voidedRecs) {
       <div id="patCardInfo"><h2 class="vh">${patientLabel(p)}</h2><div class="patmeta">${join(meta, ' · ')}</div>${summary ? html`<div class="patsum">${summary}</div>` : ''}</div>
       <div class="row u-gap8">
         <button type="button" class="btn sm" id="patEdit">${icon('edit')}Editar datos</button>
+        <button type="button" class="btn sm" id="patDossier" title="Descargar expediente íntegro del paciente (ZIP con carátula, JSON portable, PDFs y adjuntos)">${icon('export')}Expediente</button>
         ${delBtn}
         <button type="button" class="btn p sm" id="patNew" data-perm="clinico">${icon('plus')}Nueva atención</button>
       </div>
@@ -397,6 +436,11 @@ function voidedAttentionRow(ctx, r) {
   </div>`;
 }
 
+/** Etiquetas de diagnósticos y estado de ciclo de vida de una atención. @param {AtencionGuardada} r @param {boolean} done @param {string[]} dx */
+function attentionBadges(r, done, dx) {
+  return html`${dx.map((d) => html`<span class="tag">${d}</span>`)}${done ? '' : html`<span class="state pend">Por atender</span>`}${isClosedRecord(r) ? html`<span class="tag soft">Cerrada</span>` : ''}${isInEloisa(r) ? html`<span class="state done">En Eloísa</span>` : ''}`;
+}
+
 /**
  * Una atención en la ficha desplegada.
  * @param {AppContext} ctx
@@ -419,7 +463,7 @@ function attentionRow(ctx, r) {
     <button type="button" class="pmain" data-a="open" data-id="${r.id}" title="Abrir atención">
       <span class="pname">${fmtDate(r.f.fecha_atencion) || 'Sin fecha'}</span>
       <span class="pmeta">${rmeta}</span>
-      <span class="ptags">${dx.map((d) => html`<span class="tag">${d}</span>`)}${done ? '' : html`<span class="state pend">Por atender</span>`}</span>
+      <span class="ptags">${attentionBadges(r, done, dx)}</span>
     </button>
     <div class="pact">
       <button type="button" class="ib sm" data-a="copy" data-id="${r.id}" title="Copiar nota" aria-label="Copiar nota">${icon('copy')}</button>

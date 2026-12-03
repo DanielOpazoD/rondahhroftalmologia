@@ -11,6 +11,9 @@ import { APP, SEXOS } from '../../config/catalogs.js';
 import { ESPECIALIDAD } from './config.js';
 import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '../../core/format.js';
 import { isVoidedRecord } from '../../core/record.js';
+import { formatAddendaLines } from '../../core/lifecycle.js';
+import { consentLines } from '../../core/consent.js';
+import { patientDs41Parts } from '../../core/patient.js';
 import { wrapText } from '../../core/pdfTexto.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, examFindings, actionsList } from './clinica.js';
 
@@ -49,7 +52,7 @@ function patientGrid(f) {
     ['Edad', trimmed(f.paciente_edad) ? trimmed(f.paciente_edad) + ' años' : ''],
     ['Sexo', SEXOS.find((s) => s.key === f.paciente_sexo)?.label || ''],
     ['Fono', f.paciente_fono],
-    ['Fecha', fmtDate(f.fecha_atencion)],
+    ['Fecha', [fmtDate(f.fecha_atencion), trimmed(f.hora_atencion)].filter(Boolean).join(' ')],
   ];
 }
 
@@ -65,6 +68,7 @@ export function clinicalSections(rec, procs) {
   const acc = actionsList(rec);
   const one = (/** @type {string} */ s) => (s ? [s] : []);
   return [
+    ['Datos complementarios (DS 41 / Pertinencia cultural)', patientDs41Parts(f)],
     ['Antecedentes', [ant.length ? ant.join(', ') : 'No refiere']],
     ['Motivo de consulta', one(trimmed(f.motivo_consulta))],
     ['Examen físico', examFindings(rec).map(([k, v]) => `${k}: ${v}`)],
@@ -77,6 +81,8 @@ export function clinicalSections(rec, procs) {
       'Seguimiento',
       [...one(trimmed(f.seguimiento) && 'Seguimiento: ' + trimmed(f.seguimiento)), ...one(trimmed(f.alta) && 'Alta: ' + trimmed(f.alta))],
     ],
+    ['Consentimiento informado (Ley 20.584)', consentLines(rec)],
+    ['Adendas clínicas', formatAddendaLines(rec)],
   ];
 }
 
@@ -91,6 +97,20 @@ function setMetadata(doc, f, now) {
   doc.setCreator(`${ESPECIALIDAD.nombre} HHR v${APP.version}`);
   doc.setCreationDate(now);
   doc.setModificationDate(now);
+}
+
+/** Línea de firma del profesional (nombre, RUT, RNPI y especialidad si existen). @param {Record<string, string>} f */
+function signatureLabel(f) {
+  return (
+    [
+      doctorName(f.medico_nombre),
+      trimmed(f.medico_rut) && 'RUT ' + trimmed(f.medico_rut),
+      trimmed(f.medico_rnpi) && 'RNPI ' + trimmed(f.medico_rnpi),
+      trimmed(f.medico_especialidad),
+    ]
+      .filter(Boolean)
+      .join(' - ') || 'Firma'
+  );
 }
 
 /**
@@ -181,7 +201,7 @@ export async function buildAttentionPdf(_templateBytes, rec, procs, opts = {}) {
   const fx = PAGE[0] - M - 200;
   page.drawLine({ start: { x: fx, y }, end: { x: PAGE[0] - M, y }, thickness: 0.6, color: GREY });
   y -= 12;
-  text([doctorName(f.medico_nombre), f.medico_rut?.trim() && 'RUT ' + f.medico_rut.trim()].filter(Boolean).join(' - ') || 'Firma', fx, 9);
+  text(signatureLabel(f), fx, 9);
 
   if (isVoidedRecord(rec)) drawVoidStamp(doc, bold, rec);
   if (footer) drawFooters(doc, font, rec, now);

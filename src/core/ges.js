@@ -1,30 +1,16 @@
 /** Constancia GES: datos revisables y relleno de la plantilla oficial IF/N°469. */
 import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib';
 import { GES_PATOLOGIAS } from '../specialties/activa/config.js';
-import { fmtDate, fileSafe, toWinAnsi, isValidRut } from './format.js';
+import { fmtDate, fileSafe, toWinAnsi, isValidRut, hospitalDateTime } from './format.js';
 import { personName } from './names.js';
 
-const hospitalClock = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Pacific/Easter',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
+export { hospitalDateTime };
 
 export const GES_HOSPITAL = Object.freeze({
   institucion: 'Hospital Hanga Roa',
   direccion: 'Simón Paoa S/N',
   ciudad: 'Rapa Nui',
 });
-
-/** Calendario y hora civil del hospital, independientes del equipo y del reloj de sincronización. */
-export function hospitalDateTime(now = new Date()) {
-  const parts = Object.fromEntries(hospitalClock.formatToParts(now).map(({ type, value }) => [type, value]));
-  return { fecha: `${parts.year}-${parts.month}-${parts.day}`, hora: `${parts.hour}:${parts.minute}` };
-}
 
 /** @typedef {ReturnType<typeof gesDefaults>} DatosGes */
 
@@ -34,16 +20,17 @@ export function hospitalDateTime(now = new Date()) {
  */
 export function gesDefaults(rec, now = new Date()) {
   const f = rec.f;
+  const prev = f.paciente_prevision === 'fonasa' || f.paciente_prevision === 'isapre' ? f.paciente_prevision : '';
   return {
     paciente_nombre: personName(f, 'paciente_'),
     paciente_rut: f.paciente_rut || '',
     paciente_fono: f.paciente_fono || '',
-    paciente_social: '',
-    paciente_direccion: '',
+    paciente_social: f.paciente_nombre_social || '',
+    paciente_direccion: f.paciente_direccion || '',
     paciente_comuna: 'Isla de Pascua',
     paciente_region: 'Quinta región',
-    paciente_correo: '',
-    prevision: '',
+    paciente_correo: f.paciente_correo || '',
+    prevision: prev,
     profesional_nombre: personName(f, 'medico_'),
     profesional_rut: f.medico_rut || '',
     patologia: '',
