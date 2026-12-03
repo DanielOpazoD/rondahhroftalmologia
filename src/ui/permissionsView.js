@@ -16,8 +16,8 @@ import { can, PERMISSIONS } from '../core/permissions.js';
 import { isAttended } from '../core/patient.js';
 import { $, toast } from './dom.js';
 
-/** Zonas de la atención que siguen activas en solo lectura (abrir adjuntos, historial, atenciones anteriores). */
-const READ_ONLY_KEEP = ['#attCard', '#histCard', '#patPrev', '.toolbar'];
+/** Zonas de la atención que siguen activas en solo lectura (abrir adjuntos, historial, atenciones anteriores, estado vacío). */
+const READ_ONLY_KEEP = ['#attCard', '#histCard', '#patPrev', '.toolbar', '#atEmpty'];
 
 /** @param {import('./context.js').AppContext} ctx */
 const user = (ctx) => ctx.accounts?.user || null;
@@ -71,7 +71,6 @@ export function guardActions(ctx) {
   // Guardar sin permiso: no hace nada (el formulario está en solo lectura; el autoguardado no debe avisar).
   const save = ctx.save;
   ctx.save = (...args) => (allowed(PERMISSIONS.EDITAR_CLINICO) ? save(...args) : Promise.resolve(false));
-  wrap('newAttention', PERMISSIONS.EDITAR_CLINICO);
   wrap('newAttentionFor', PERMISSIONS.EDITAR_CLINICO);
   wrap('openForms', PERMISSIONS.EDITAR_CLINICO);
   wrap('rememberForm', PERMISSIONS.EDITAR_CLINICO);

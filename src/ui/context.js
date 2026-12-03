@@ -24,7 +24,6 @@ import { renderRegistry } from './registryView.js';
 import { renderStats, renderFilter, placeFilter } from './statsView.js';
 import { renderExportView } from './exportView.js';
 import { renderSettings } from './settingsView.js';
-import { renderIntake } from './intakeView.js';
 import { renderCatalogSettings } from './catalogView.js';
 import { attentionActions } from './actions/attention.js';
 import { patientActions } from './actions/patients.js';
@@ -106,7 +105,6 @@ export function createContext(store, templateB64) {
   /** Dibuja el contenido de una pestaña que depende de los datos. @param {string} id */
   function renderTab(id) {
     if (id === 't-reg') renderRegistry(app);
-    else if (id === 't-ing') renderIntake(app);
     else if (id === 't-est') {
       renderStats(app);
       renderExportView(app);
@@ -130,8 +128,8 @@ export function createContext(store, templateB64) {
     settings: store.loadSettings(),
     /** Filtro compartido de Estadística y Exportar. */
     filter: { operativo: '', desde: '', hasta: '' },
-    /** Pestaña visible (id de su sección: 't-at', 't-reg'…). @type {string} */
-    currentTab: 't-at',
+    /** Pestaña visible (id de su sección: 't-reg', 't-at'…). @type {string} */
+    currentTab: 't-reg',
 
     filtered: () => filterRecords(ctx.records, ctx.filter),
     templateBytes: () => (templateCache ||= base64ToBytes(templateB64)),
@@ -300,7 +298,7 @@ export function createContext(store, templateB64) {
     /** Restaura el borrador que quedó al cerrar la página. */
     restoreDraft() {
       const d = store.loadDraft();
-      if (d && d.f) {
+      if (d && d.f && (d.id || d.pacienteId || d.f.paciente_nombre || d.f.paciente_rut)) {
         ctx.rec = normalizeRecord({ ...blankRecord(store.loadMedico()), ...d });
         ctx.snap = structuredClone(ctx.rec);
         ctx.dirty = !!(d.f.paciente_nombre || d.f.paciente_rut) && !d.id;

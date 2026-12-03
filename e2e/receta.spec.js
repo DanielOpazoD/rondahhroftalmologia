@@ -14,11 +14,14 @@ async function openReceta(page) {
 
 async function prepare(page) {
   await openApp(page);
-  await page.locator('#paciente_apellido_paterno').fill('Ejemplo');
-  await page.locator('#paciente_apellido_materno').fill('Ficticio');
-  await page.locator('#paciente_nombres').fill('Paciente de Prueba');
-  await page.locator('#paciente_rut').fill('12.345.678-5');
-  await page.locator('#paciente_fnac').fill('1959-03-20');
+  await fillPatient(page, {
+    nombre: 'Paciente de Prueba',
+    apellidoPaterno: 'Ejemplo',
+    apellidoMaterno: 'Ficticio',
+    rut: '12.345.678-5',
+    fnac: '1959-03-20',
+    fecha: null,
+  });
   await page.locator('#medicoSel').selectOption('__nuevo');
   await page.locator('#dlg_apellido_paterno').fill('Prueba');
   await page.locator('#dlg_apellido_materno').fill('Ficticio');
@@ -82,7 +85,6 @@ test('receta: diálogo compacto, cierre y datos del siguiente paciente sin arras
   await dlg.getByRole('button', { name: 'Cerrar' }).click();
   await expect(page.locator('#bForms')).toBeFocused();
   await expect(page.locator('#paciente_nombre')).toHaveValue('Primer Paciente Ficticio');
-  await page.locator('#bNew').click();
   await fillPatient(page, { nombre: 'Segundo Paciente Ficticio', rut: '11.111.111-1' });
   await page.setViewportSize({ width: 390, height: 844 });
   dlg = await openReceta(page);

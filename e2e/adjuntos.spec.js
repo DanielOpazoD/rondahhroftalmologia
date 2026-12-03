@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures.js';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { openApp, tab, activateSync, syncNow, showPatientRecord, ajustes } from './helpers.js';
+import { openApp, tab, fillPatient, save, activateSync, syncNow, showPatientRecord, ajustes } from './helpers.js';
 
 /** PNG de 1×1 píxel. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -18,8 +18,9 @@ const attach = (page, files) => page.locator('#attInput').setInputFiles(files);
 
 test('adjuntos: imagen, PDF y Word en la atención; persisten y se eliminan', async ({ page }) => {
   await openApp(page);
-  await expect(page.locator('#attAdd')).toBeDisabled(); // sin paciente aún
-  await page.locator('#paciente_nombres').fill('Paciente Con Adjuntos');
+  await fillPatient(page, { nombre: 'Paciente Con Adjuntos' });
+  await expect(page.locator('#attAdd')).toBeDisabled(); // sin guardar aún
+  await save(page);
   await expect(page.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   await attach(page, [
     { name: 'fondo de ojo.png', mimeType: 'image/png', buffer: PNG },
@@ -55,7 +56,8 @@ test('adjuntos: imagen, PDF y Word en la atención; persisten y se eliminan', as
 
 test('adjuntos: una foto grande se reduce sola (JPEG, lado mayor 2400 px)', async ({ page }) => {
   await openApp(page);
-  await page.locator('#paciente_nombres').fill('Paciente Foto');
+  await fillPatient(page, { nombre: 'Paciente Foto' });
+  await save(page);
   await expect(page.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   // Foto de 3000×2000 con ruido (como una de celular), creada en el navegador.
   const size = await page.evaluate(async () => {
@@ -90,8 +92,8 @@ test('adjuntos: viajan cifrados a otro equipo', async ({ browser }) => {
     await openApp(P);
     await activateSync(P);
   }
-  await tab(A, 'Atención');
-  await A.locator('#paciente_nombres').fill('Paciente Compartido');
+  await fillPatient(A, { nombre: 'Paciente Compartido' });
+  await save(A);
   await expect(A.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   await attach(A, [{ name: 'campo visual.pdf', mimeType: 'application/pdf', buffer: await pdfBytes('Campo visual') }]);
   await expect(A.locator('#attCount')).toHaveText('1');
@@ -106,7 +108,8 @@ test('adjuntos: viajan cifrados a otro equipo', async ({ browser }) => {
 
 test('PDF con anexos: desde el botón PDF, la hoja y sus adjuntos en un solo documento', async ({ page }) => {
   await openApp(page);
-  await page.locator('#paciente_nombres').fill('Paciente PDF Anexos');
+  await fillPatient(page, { nombre: 'Paciente PDF Anexos' });
+  await save(page);
   await expect(page.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   // Sin adjuntos: el menú ofrece el PDF; «PDF + adjuntos» está desactivado.
   await page.locator('#bPdf').click();
@@ -139,7 +142,8 @@ test('PDF con anexos: desde el botón PDF, la hoja y sus adjuntos en un solo doc
 
 test('seguridad: un SVG o HTML adjunto se descarga, nunca se abre (no ejecuta scripts en la app)', async ({ page, context }) => {
   await openApp(page);
-  await page.locator('#paciente_nombres').fill('Paciente SVG');
+  await fillPatient(page, { nombre: 'Paciente SVG' });
+  await save(page);
   await expect(page.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>window.parent.__pwned=1</script></svg>');
   await attach(page, [{ name: 'dibujo.svg', mimeType: 'image/svg+xml', buffer: svg }]);
@@ -156,7 +160,8 @@ test('respaldo con adjuntos: se descarga como ZIP y al importarlo en otro equipo
   const [ca, cb] = await Promise.all([browser.newContext(), browser.newContext()]);
   const [A, B] = await Promise.all([ca.newPage(), cb.newPage()]);
   await openApp(A);
-  await A.locator('#paciente_nombres').fill('Paciente Respaldo Adjuntos');
+  await fillPatient(A, { nombre: 'Paciente Respaldo Adjuntos' });
+  await save(A);
   await expect(A.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   await attach(A, [{ name: 'retina.png', mimeType: 'image/png', buffer: PNG }]);
   await expect(A.locator('#attCount')).toHaveText('1');
@@ -185,8 +190,8 @@ test('miniaturas: se guardan al adjuntar y se ven en otro equipo antes de que ll
     await openApp(P);
     await activateSync(P);
   }
-  await tab(A, 'Atención');
-  await A.locator('#paciente_nombres').fill('Paciente Miniatura');
+  await fillPatient(A, { nombre: 'Paciente Miniatura' });
+  await save(A);
   await expect(A.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
   await attach(A, [{ name: 'retina.png', mimeType: 'image/png', buffer: PNG }]);
   await expect(A.locator('#attList .attthumb')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);

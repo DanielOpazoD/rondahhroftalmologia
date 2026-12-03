@@ -59,7 +59,6 @@ test('cerrar GES conserva el formulario sin cambiar los datos demográficos y ot
   await dlg.getByRole('button', { name: 'Cerrar' }).click();
   await expect(page.locator('#paciente_nombre')).toHaveValue('Primer Paciente Prueba');
   await expect(page.locator('#bForms')).toBeFocused();
-  await page.locator('#bNew').click();
   await fillPatient(page, { nombre: 'Segundo Paciente Prueba', rut: '11.111.111-1' });
   await page.locator('#paciente_fono').fill('912345678');
   dlg = await openGes(page);

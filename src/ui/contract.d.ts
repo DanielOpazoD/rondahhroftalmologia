@@ -17,7 +17,6 @@ import type { CuentaActiva } from '../sync/accountSession.js';
 export interface AttentionActions {
   /** Guarda la atención en edición; `auto`: guardado automático (silencioso). */
   save(o?: { auto?: boolean }): Promise<boolean>;
-  newAttention(): Promise<void>;
   openRecord(id: string): Promise<void>;
   /** Continúa en la atención existente `id` del mismo paciente, llevándose lo escrito. */
   joinExisting(id: string, o?: { silent?: boolean }): void;
@@ -30,11 +29,15 @@ export interface AttentionActions {
 
 /** Fichas de pacientes: ingreso, unir, eliminar y editar (actions/patients.js). */
 export interface PatientActions {
+  registerPatient(
+    data: Record<string, string>,
+    o?: { createAttention?: boolean; fecha?: string; operativo?: string; pacienteId?: string },
+  ): Promise<{ ok: boolean; id?: string; pacienteId?: string; existed?: boolean }>;
   admitPatient(
     data: Record<string, string>,
     o: { fecha: string; operativo?: string; pacienteId?: string },
-  ): Promise<{ ok: boolean; id?: string }>;
-  newAttentionFor(pacienteId: string): Promise<void>;
+  ): Promise<{ ok: boolean; id?: string; pacienteId?: string; existed?: boolean }>;
+  newAttentionFor(pacienteId: string, o?: { operativo?: string; fecha?: string }): Promise<void>;
   fillFromPatient(): boolean;
   syncPatientFromRecord(rec: Atencion): void;
   /** Crea las fichas que falten a partir de las atenciones; devuelve cuántas. */

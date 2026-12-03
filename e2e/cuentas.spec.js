@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab, activateSync, syncNow, fillPatient, save, ajustes } from './helpers.js';
+import { openApp, tab, activateSync, syncNow, fillPatient, registerPatient, save, ajustes } from './helpers.js';
 import { totpAt } from '../src/lib/totp.js';
 
 const RUT = '17.752.753-K';
@@ -90,8 +90,6 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await expect(A.locator('#medList')).toContainText(NOMBRE);
   await expect(A.locator('#medHint')).toContainText('se agrega sola al entrar');
   // Lo que registra queda a nombre de la cuenta (identidad verificada).
-  await tab(A, 'Atención');
-  await A.locator('#bNew').click();
   await fillPatient(A, { nombre: 'Paciente Con Cuenta' });
   await save(A);
   await A.locator('#histCard summary').click();
@@ -277,8 +275,6 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   const [ca, cb] = await Promise.all([browser.newContext(), browser.newContext()]);
   const [A, B] = await Promise.all([ca.newPage(), cb.newPage()]);
   await adminReady(A);
-  await tab(A, 'Atención');
-  await A.locator('#bNew').click();
   await fillPatient(A, { nombre: 'Paciente Clínico' });
   await A.locator('#plan').fill('Control en 6 meses');
   await save(A);
@@ -304,7 +300,6 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await expect(B.locator('#plan')).toBeDisabled();
   await expect(B.locator('#paciente_nombre')).toBeDisabled();
   await expect(B.locator('#bSave')).toBeHidden();
-  await expect(B.locator('#bNew')).toBeHidden();
   await expect(B.locator('#attAdd')).toBeHidden();
   // Puede descargar el PDF.
   await expect(B.locator('#bForms')).toBeVisible();
@@ -313,11 +308,9 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await expect(B.getByRole('menuitem', { name: /^Constancia GES|^IPD|^Receta para lentes/ })).toHaveCount(0);
   const [pdf] = await Promise.all([B.waitForEvent('download'), B.getByRole('menuitem', { name: /^PDF Hoja/ }).click()]);
   expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
-  // Hace el ingreso.
-  await tab(B, 'Ingreso');
-  await B.locator('#ing_nombres').fill('Paciente Ingresado Por Admisión');
-  await B.locator('#ingAdd').click();
-  await expect(B.locator('#ingList')).toContainText('Paciente Ingresado Por Admisión');
+  // Hace el ingreso desde Pacientes.
+  await registerPatient(B, { nombre: 'Paciente Ingresado Por Admisión', queue: true });
+  await expect(B.locator('#regList')).toContainText('Paciente Ingresado Por Admisión');
   // No cambia ajustes del sistema.
   await ajustes(B, 'Listas');
   await expect(B.locator('#ajt-admin')).toBeHidden();

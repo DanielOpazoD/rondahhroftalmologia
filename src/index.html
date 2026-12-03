@@ -63,9 +63,8 @@
       <svg class="brandgear" aria-hidden="true"><use href="#i-gear"/></svg>
     </button>
     <nav role="tablist" aria-label="Secciones">
-      <button type="button" role="tab" id="tab-t-ing" aria-controls="t-ing" data-tab="t-ing"><svg aria-hidden="true"><use href="#i-userplus"/></svg><span>Ingreso</span></button>
-      <button type="button" role="tab" id="tab-t-at" aria-controls="t-at" data-tab="t-at" class="on"><svg aria-hidden="true"><use href="#i-form"/></svg><span>Atención</span></button>
-      <button type="button" role="tab" id="tab-t-reg" aria-controls="t-reg" data-tab="t-reg"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Pacientes</span></button>
+      <button type="button" role="tab" id="tab-t-reg" aria-controls="t-reg" data-tab="t-reg" class="on"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Pacientes</span></button>
+      <button type="button" role="tab" id="tab-t-at" aria-controls="t-at" data-tab="t-at"><svg aria-hidden="true"><use href="#i-form"/></svg><span>Atención</span></button>
       <button type="button" role="tab" id="tab-t-est" aria-controls="t-est" data-tab="t-est"><svg aria-hidden="true"><use href="#i-chart"/></svg><span>Reportes</span></button>
     </nav>
     <div class="topr">
@@ -80,103 +79,86 @@
 <main id="main" tabindex="-1">
 <!-- Título de la página para lectores de pantalla (la marca visible es un botón). -->
 <h1 class="vh">Oftalmología · Rondas HHR</h1>
-<!-- ================= INGRESO ================= -->
-<section id="t-ing" class="tab" role="tabpanel" aria-label="Ingreso de pacientes">
-  <div class="card">
-    <h2>Ingresar paciente a la lista</h2>
-    <div class="g4">
-      <!-- @PACIENTE ing_ ingSexo -->
-    </div>
-    <div class="ingfoot">
-      <p class="hint" id="ingHint"></p>
-      <button type="button" class="btn p" id="ingAdd"><svg aria-hidden="true"><use href="#i-plus"/></svg><span>Agregar a la lista</span></button>
-    </div>
-  </div>
-
-  <div class="listhead">
-    <input id="ingFecha" type="date" aria-label="Fecha de la lista">
-    <select id="ingOp" aria-label="Operativo"></select>
-  </div>
-  <p class="listcount"><b id="ingCount">0</b> pacientes · <span id="ingPend">0</span> por atender</p>
-  <div id="ingList" class="plist"></div>
-</section>
-
-<!-- ================= ATENCIÓN ================= -->
-<section id="t-at" class="tab on" role="tabpanel" aria-label="Atención">
-  <div class="toolbar">
-    <div class="tb-title"><b id="tbName">Nueva atención</b><span id="tbState" role="status" aria-live="polite">Sin guardar</span></div>
-    <div class="tb-actions">
-      <button type="button" class="ib tl" id="bNew" data-perm="clinico" title="Nueva atención" aria-label="Nueva atención"><svg aria-hidden="true"><use href="#i-plus"/></svg><span class="tl-lbl">Nueva</span></button>
-      <button type="button" class="ib tl" id="bCopy" title="Copiar nota para Eloísa" aria-label="Copiar nota para Eloísa"><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="tl-lbl">Copiar nota</span></button>
-      <button type="button" class="ib tl" id="bPdf" title="Descargar PDF" aria-label="Descargar PDF" aria-haspopup="menu"><svg aria-hidden="true"><use href="#i-pdf"/></svg><span class="tl-lbl">PDF</span></button>
-      <button type="button" class="btn p" id="bSave" data-perm="clinico" title="Guardar (Ctrl/⌘ + S)"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Guardar</span></button>
-    </div>
-  </div>
-
-  <div class="banner dupbar remotebar" id="remoteBanner" role="status" hidden>
-    <span id="remoteText"></span>
-    <button type="button" class="btn sm" id="remoteClose">Entendido</button>
-  </div>
-
-  <div class="banner" id="roBanner" hidden>Solo lectura: tu perfil puede ver las atenciones, no editarlas. El ingreso y los datos del paciente se registran en la pestaña Ingreso.</div>
-
-  <div class="banner warn dupbar" id="dupBanner" hidden>
-    <span id="dupText"></span>
-    <button type="button" class="btn sm" id="dupJoin">Continuar en esa atención</button>
-  </div>
-
-  <div class="card ctxcard">
-    <div class="g3">
-      <div><label class="l" for="operativoSel">Operativo</label><select id="operativoSel"></select></div>
-      <div><label class="l" for="fecha_atencion">Fecha de atención</label><input id="fecha_atencion" type="date"><small class="msg" data-msg="fecha_atencion"></small></div>
-      <div><label class="l" for="medicoSel">Médico</label><select id="medicoSel"></select></div>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Paciente</h2>
-    <div class="g4">
-      <!-- @PACIENTE paciente_ sexSeg validar -->
-    </div>
-    <div class="prevlist" id="patPrev" hidden></div>
-  </div>
-
-  <!-- @FORMULARIO -->
-
-  <section class="card att" id="attCard" aria-labelledby="attTitle">
-    <h2 id="attTitle">Adjuntos <span class="badge" id="attCount">0</span></h2>
-    <p class="hint" id="attHint"></p>
-    <ul class="attlist" id="attList"></ul>
-    <input type="file" id="attInput" multiple hidden>
-    <button type="button" class="btn sm addbtn" id="attAdd" data-perm="clinico"><svg aria-hidden="true"><use href="#i-plus"/></svg>Adjuntar</button>
-  </section>
-
-  <details class="card history" id="histCard" hidden>
-    <summary>Historial de cambios <span class="badge" id="histCount">0</span></summary>
-    <ol class="hist" id="histList"></ol>
-  </details>
-</section>
-
 <!-- ================= PACIENTES ================= -->
-<section id="t-reg" class="tab" role="tabpanel" aria-label="Pacientes">
+<section id="t-reg" class="tab on" role="tabpanel" aria-label="Pacientes">
   <div class="banner warn" id="futureBanner" hidden></div>
   <div id="patListView">
     <div class="listhead">
       <label class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="regSearch" type="search" aria-label="Buscar paciente" placeholder="Buscar por nombre o RUT"></label>
       <select id="regOp" aria-label="Operativo"></select>
+      <button type="button" class="chip" id="regPend" aria-pressed="false" hidden>Por atender</button>
+      <button type="button" class="btn p" id="regAdd"><svg aria-hidden="true"><use href="#i-userplus"/></svg><span>Ingresar paciente</span></button>
     </div>
-    <p class="listcount"><b id="regCount">0</b> pacientes</p>
+    <p class="listcount"><b id="regCount">0</b> pacientes<span id="regPendInfo"></span></p>
     <details class="dups" id="dupBox" hidden>
       <summary><svg aria-hidden="true"><use href="#i-users"/></svg><span id="dupTitle"></span></summary>
       <p class="hint">Pueden ser la misma persona registrada dos veces (por ejemplo, primero sin RUT). Al unir, sus atenciones quedan en una sola ficha; nada se borra.</p>
       <div id="dupList" class="plist"></div>
     </details>
-    <details class="dups" id="orphBox" hidden>
-      <summary><svg aria-hidden="true"><use href="#i-trash"/></svg><span id="orphTitle"></span></summary>
-      <p class="hint">Fichas sin atenciones en esta especialidad: por ejemplo, creadas por error o cuya atención se eliminó. Si una sobra, elimínala.</p>
-      <div id="orphList" class="plist"></div>
-    </details>
     <div id="regList" class="plist"></div>
+  </div>
+</section>
+
+<!-- ================= ATENCIÓN ================= -->
+<section id="t-at" class="tab" role="tabpanel" aria-label="Atención">
+  <div id="atEmpty" class="card at-empty">
+    <div class="at-empty-ico" aria-hidden="true"><svg><use href="#i-users"/></svg></div>
+    <h2>Ningún paciente seleccionado</h2>
+    <p class="muted">Selecciona un paciente en <b>Pacientes</b> para abrir una atención existente o iniciar una nueva.</p>
+    <button type="button" class="btn p" id="atGoPatients"><svg aria-hidden="true"><use href="#i-users"/></svg>Ir a Pacientes</button>
+  </div>
+  <div id="atWork" hidden>
+    <div class="toolbar">
+      <div class="tb-title"><b id="tbName">Atención</b><span id="tbState" role="status" aria-live="polite">Sin guardar</span></div>
+      <div class="tb-actions">
+        <button type="button" class="ib tl" id="bCopy" title="Copiar nota para Eloísa" aria-label="Copiar nota para Eloísa"><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="tl-lbl">Copiar nota</span></button>
+        <button type="button" class="ib tl" id="bPdf" title="Descargar PDF" aria-label="Descargar PDF" aria-haspopup="menu"><svg aria-hidden="true"><use href="#i-pdf"/></svg><span class="tl-lbl">PDF</span></button>
+        <button type="button" class="btn p" id="bSave" data-perm="clinico" title="Guardar (Ctrl/⌘ + S)"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Guardar</span></button>
+      </div>
+    </div>
+
+    <div class="banner dupbar remotebar" id="remoteBanner" role="status" hidden>
+      <span id="remoteText"></span>
+      <button type="button" class="btn sm" id="remoteClose">Entendido</button>
+    </div>
+
+    <div class="banner" id="roBanner" hidden>Solo lectura: tu perfil puede ver las atenciones, no editarlas. El ingreso y los datos del paciente se registran en la pestaña Pacientes.</div>
+
+    <div class="banner warn dupbar" id="dupBanner" hidden>
+      <span id="dupText"></span>
+      <button type="button" class="btn sm" id="dupJoin">Continuar en esa atención</button>
+    </div>
+
+    <div class="card ctxcard">
+      <div class="g3">
+        <div><label class="l" for="operativoSel">Operativo</label><select id="operativoSel"></select></div>
+        <div><label class="l" for="fecha_atencion">Fecha de atención</label><input id="fecha_atencion" type="date"><small class="msg" data-msg="fecha_atencion"></small></div>
+        <div><label class="l" for="medicoSel">Médico</label><select id="medicoSel"></select></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Paciente</h2>
+      <div class="g4">
+        <!-- @PACIENTE paciente_ sexSeg validar -->
+      </div>
+      <div class="prevlist" id="patPrev" hidden></div>
+    </div>
+
+    <!-- @FORMULARIO -->
+
+    <section class="card att" id="attCard" aria-labelledby="attTitle">
+      <h2 id="attTitle">Adjuntos <span class="badge" id="attCount">0</span></h2>
+      <p class="hint" id="attHint"></p>
+      <ul class="attlist" id="attList"></ul>
+      <input type="file" id="attInput" multiple hidden>
+      <button type="button" class="btn sm addbtn" id="attAdd" data-perm="clinico"><svg aria-hidden="true"><use href="#i-plus"/></svg>Adjuntar</button>
+    </section>
+
+    <details class="card history" id="histCard" hidden>
+      <summary>Historial de cambios <span class="badge" id="histCount">0</span></summary>
+      <ol class="hist" id="histList"></ol>
+    </details>
   </div>
 </section>
 
@@ -400,6 +382,55 @@
   <div class="dlg-actions">
     <button type="button" class="btn" id="dlgCancel">Cancelar</button>
     <button type="button" class="btn p" id="dlgOk">Guardar</button>
+  </div>
+</dialog>
+
+<dialog id="patDlg" class="formdlg patdlg" aria-labelledby="patDlgTitle">
+  <h3 id="patDlgTitle">Ingresar paciente</h3>
+  <div class="g2">
+    <!-- @PACIENTE ing_ ingSexo -->
+  </div>
+  <p class="hint" id="ingHint"></p>
+  <div class="patdlg-op">
+    <div class="g2">
+      <div>
+        <label class="l" for="ingOp">Operativo (opcional)</label>
+        <select id="ingOp"></select>
+      </div>
+      <div id="ingFechaWrap" hidden>
+        <label class="l" for="ingFecha">Fecha de atención</label>
+        <input id="ingFecha" type="date">
+      </div>
+    </div>
+    <div id="ingOpNewWrap" hidden>
+      <label class="l" for="ingOpNew">Nombre del nuevo operativo</label>
+      <input id="ingOpNew" autocomplete="off" placeholder="Ej: Operativo Oftalmología Dic 2026">
+    </div>
+    <label class="check"><input type="checkbox" id="ingQueue"> Dejar en lista «Por atender»</label>
+  </div>
+  <small class="msg err" id="patDlgErr" role="alert"></small>
+  <div class="dlg-actions">
+    <button type="button" class="btn" id="patDlgCancel">Cancelar</button>
+    <button type="button" class="btn" id="ingAddMore">Guardar y otro</button>
+    <button type="button" class="btn p" id="ingAdd"><svg aria-hidden="true"><use href="#i-check"/></svg>Guardar</button>
+  </div>
+</dialog>
+
+<dialog id="newAttDlg" class="formdlg" aria-labelledby="naTitle">
+  <h3 id="naTitle">Nueva atención</h3>
+  <p class="muted" id="naPatient"></p>
+  <label class="l" for="naOp">Operativo</label>
+  <select id="naOp"></select>
+  <div id="naOpNewWrap" hidden>
+    <label class="l" for="naOpNew">Nombre del nuevo operativo</label>
+    <input id="naOpNew" autocomplete="off" placeholder="Ej: Operativo Oftalmología Dic 2026">
+  </div>
+  <label class="l" for="naFecha">Fecha de atención</label>
+  <input id="naFecha" type="date">
+  <small class="msg err" id="naErr" role="alert"></small>
+  <div class="dlg-actions">
+    <button type="button" class="btn" id="naCancel">Cancelar</button>
+    <button type="button" class="btn p" id="naOk">Iniciar atención</button>
   </div>
 </dialog>
 

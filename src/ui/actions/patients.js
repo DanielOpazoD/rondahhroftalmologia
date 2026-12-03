@@ -15,13 +15,22 @@ import {
   isDeletedPatient,
 } from '../../core/patient.js';
 import { clock } from '../../core/clock.js';
+import { stampChanges } from '../../core/merge.js';
 import { makeAuditEntry } from '../../core/audit.js';
 import { toast, errorToast } from '../dom.js';
 import { syncAttentionView } from '../attentionView.js';
 import { confirmDiscard } from './attention.js';
-import { buildAdmission, nonEmpty, relinkRecord, patientUpdateFromRecord, editPatientData, rutOwner } from '../../app/attentions.js';
+import {
+  buildAdmission,
+  buildPatient,
+  nonEmpty,
+  relinkRecord,
+  patientUpdateFromRecord,
+  editPatientData,
+  rutOwner,
+} from '../../app/attentions.js';
 import { SEXOS } from '../../config/catalogs.js';
-import { formatRut, isValidRut } from '../../core/format.js';
+import { formatRut, isValidRut, todayIso } from '../../core/format.js';
 import { openDialog } from '../dialog.js';
 import { uiConfirm } from '../modal.js';
 import { hasNameParts, NAME_PARTS, refreshNames } from '../../core/names.js';
@@ -79,38 +88,76 @@ export function patientActions(ctx, store) {
     );
   }
 
+  /** Limpia los campos del formulario de alta/preingreso y resuelve el id de ficha. @param {Record<string, string>} data @param {string | undefined} currentId */
+  function prepareIntake(data, currentId) {
+    const f = {
+      ...nonEmpty(data),
+      ...(hasNameParts(data, 'paciente_') ? Object.fromEntries(NAME_PARTS.map((k) => ['paciente_' + k, data['paciente_' + k] || ''])) : {}),
+    };
+    if (!f.paciente_nombre && !f.paciente_rut) {
+      toast('Escribe al menos el nombre o el RUT');
+      return null;
+    }
+    // Por RUT entre las fichas existentes (aunque la ficha naciera solo con nombre).
+    const pacienteId = resolvePatientId(f, store.loadPatients(), currentId);
+    // Sin nombre y con un RUT incompleto (p. ej. «1») no hay con qué identificar la ficha.
+    if (!pacienteId) {
+      toast('Escribe el nombre o un RUT completo');
+      return null;
+    }
+    return { f, pacienteId };
+  }
+
+  /** Guarda o actualiza solo la ficha maestra del paciente (sin crear atención).
+   * @param {Record<string, string>} data
+   * @param {string | undefined} currentId
+   */
+  async function saveStandalonePatient(data, currentId) {
+    const intake = prepareIntake(data, currentId);
+    if (!intake) return { ok: false };
+    const existing = store.getPatient(intake.pacienteId);
+    const existed = Boolean(existing && !isDeletedPatient(existing));
+    const next = buildPatient({ fields: intake.f, current: existing, pacienteId: intake.pacienteId, now: clock.tick() });
+    if (!ctx.persist(() => store.upsertPatient(next))) return { ok: false };
+    ctx.emit(TOPICS.DATOS);
+    ctx.sync?.schedule();
+    const label = next.f?.paciente_nombre || next.f?.paciente_rut || 'Paciente';
+    toast(existed ? `${label} ya tiene ficha (datos actualizados)` : `${label} ingresado`);
+    return { ok: true, pacienteId: intake.pacienteId, existed };
+  }
+
   return {
+    /**
+     * Alta de paciente desde Pacientes: crea (o actualiza) solo la ficha si no se
+     * pide dejarlo en lista «Por atender», o preingresa con operativo y fecha.
+     * @param {Record<string, string>} data campos paciente_*
+     * @param {{createAttention?: boolean, fecha?: string, operativo?: string, pacienteId?: string}} [o]
+     * @returns {Promise<{ok: boolean, id?: string, pacienteId?: string, existed?: boolean}>}
+     */
+    async registerPatient(data, o = {}) {
+      if (o.createAttention || o.operativo) {
+        return ctx.admitPatient(data, { fecha: o.fecha || todayIso(), operativo: o.operativo || '', pacienteId: o.pacienteId });
+      }
+      return saveStandalonePatient(data, o.pacienteId);
+    },
+
     /**
      * Preingreso: registra (o actualiza) al paciente y lo agrega a la lista de
      * atención de una fecha, sin datos clínicos. Si ya está en la lista de esa
      * fecha, no se duplica.
      * @param {Record<string, string>} data campos paciente_*
      * @param {{fecha: string, operativo?: string, pacienteId?: string}} where
-     * @returns {Promise<{ok: boolean, id?: string}>}
+     * @returns {Promise<{ok: boolean, id?: string, pacienteId?: string, existed?: boolean}>}
      */
     async admitPatient(data, { fecha, operativo = '', pacienteId: currentId }) {
-      const f = {
-        ...nonEmpty(data),
-        ...(hasNameParts(data, 'paciente_')
-          ? Object.fromEntries(NAME_PARTS.map((k) => ['paciente_' + k, data['paciente_' + k] || '']))
-          : {}),
-      };
-      if (!f.paciente_nombre && !f.paciente_rut) {
-        toast('Escribe al menos el nombre o el RUT');
-        return { ok: false };
-      }
-      // Por RUT entre las fichas existentes (aunque la ficha naciera solo con nombre).
-      const pacienteId = resolvePatientId(f, store.loadPatients(), currentId);
-      // Sin nombre y con un RUT incompleto (p. ej. «1») no hay con qué identificar la ficha.
-      if (!pacienteId) {
-        toast('Escribe el nombre o un RUT completo');
-        return { ok: false };
-      }
+      const intake = prepareIntake(data, currentId);
+      if (!intake) return { ok: false };
+      const { f, pacienteId } = intake;
       /** @type {AtencionGuardada | undefined} */
       const existing = ctx.records.find((/** @type {AtencionGuardada} */ r) => r.pacienteId === pacienteId && r.f.fecha_atencion === fecha);
       if (existing) {
         toast(`${existing.f.paciente_nombre || existing.f.paciente_rut} ya está en la lista de ese día`, 3500);
-        return { ok: true, id: existing.id };
+        return { ok: true, id: existing.id, pacienteId, existed: true };
       }
       await ctx.ensureUser();
       const now = clock.tick();
@@ -130,24 +177,32 @@ export function patientActions(ctx, store) {
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
       toast(`${saved.f.paciente_nombre || saved.f.paciente_rut} agregado a la lista`);
-      return { ok: true, id: saved.id };
+      return { ok: true, id: saved.id, pacienteId };
     },
 
     /**
      * Nueva atención (otro día u otra consulta) para un paciente ya registrado.
      * @param {string} pacienteId
+     * @param {{operativo?: string, fecha?: string}} [o]
      */
-    async newAttentionFor(pacienteId) {
+    async newAttentionFor(pacienteId, { operativo, fecha } = {}) {
       const p = store.getPatient(pacienteId);
       if (!p) return;
       if (ctx.dirty && !(await confirmDiscard('empezar una atención nueva'))) return;
-      ctx.rec = blankRecord(store.loadMedico());
+      const remembered = store.loadMedico();
+      ctx.rec = blankRecord(remembered);
       Object.assign(ctx.rec.f, patientFields(p.f));
+      if (operativo !== undefined) ctx.rec.f.operativo = operativo;
+      if (fecha) ctx.rec.f.fecha_atencion = fecha;
       ctx.rec.pacienteId = pacienteId;
       applyBirthDate(ctx.rec);
+      stampChanges(ctx.rec, { f: {} }, clock.tick());
       ctx.snap = structuredClone(ctx.rec);
-      ctx.dirty = true;
-      ctx.persist(() => store.saveDraft(ctx.rec));
+      ctx.dirty = false;
+      ctx.persist(() => {
+        if (operativo !== undefined) store.saveMedico({ ...remembered, op: operativo });
+        store.saveDraft(ctx.rec);
+      });
       ctx.emit(TOPICS.ATENCION);
       syncAttentionView(ctx);
       ctx.showTab('t-at');
@@ -288,6 +343,7 @@ export function patientActions(ctx, store) {
       if (!ok) return false;
       await ctx.ensureUser();
       if (!ctx.persist(() => store.savePatients([deletePatient(p, clock.tick())]))) return false;
+      await store.flush();
       if (ctx.openPatientId === id) ctx.openPatientId = null;
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();

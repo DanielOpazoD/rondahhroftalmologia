@@ -12,6 +12,13 @@ import { html, setHtml } from './html.js';
  * @typedef {{nombre?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} NombrePersona
  */
 
+/** Orden visual de los campos de nombre en formularios y diálogos (nombres primero). */
+const NAME_FIELD_ORDER = /** @type {const} */ ([
+  ['nombres', 'Nombres'],
+  ['apellido_paterno', 'Apellido paterno'],
+  ['apellido_materno', 'Apellido materno'],
+]);
+
 /**
  * Campos explícitos para perfiles y cuentas; el nombre anterior queda visible al organizarlo.
  * @param {NombrePersona} [person]
@@ -21,7 +28,7 @@ export function profileNameFields(person = {}) {
     ...(!hasNameParts(person) && person.nombre
       ? [{ id: 'nombre', label: 'Nombre anterior (completa los campos separados para organizarlo)', value: person.nombre }]
       : []),
-    ...NAME_PARTS.map((id, i) => ({ id, label: ['Apellido paterno', 'Apellido materno', 'Nombres'][i], value: person[id] || '' })),
+    ...NAME_FIELD_ORDER.map(([id, label]) => ({ id, label, value: person[id] || '' })),
   ];
 }
 

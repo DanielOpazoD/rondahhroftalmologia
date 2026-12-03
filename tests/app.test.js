@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareSave, buildAdmission, relinkRecord, patientUpdateFromRecord, nonEmpty } from '../src/app/attentions.js';
-import { patientFromRecord, patientIdFor, isAttended } from '../src/core/patient.js';
+import { prepareSave, buildAdmission, buildPatient, relinkRecord, patientUpdateFromRecord, nonEmpty } from '../src/app/attentions.js';
+import { patientFromRecord, patientIdFor, isAttended, deletePatient, isDeletedPatient } from '../src/core/patient.js';
 import { mergeRecords } from '../src/core/merge.js';
 import { minimalRecord, PROCS } from './fixtures.js';
 
@@ -67,6 +67,38 @@ test('buildAdmission: preingreso con datos de la ficha, por atender y con fechas
   assert.equal(rec.pacienteId, master.id);
   assert.equal(isAttended(rec), false);
   assert.equal(rec.ft['f.paciente_sexo'], NOW);
+});
+
+test('buildPatient: crea solo ficha sin atención, fusiona con existente y restaura ficha eliminada', () => {
+  const T = 1_700_000_000_000;
+  const pid = patientIdFor({ paciente_rut: '12.345.678-5' });
+  const created = buildPatient({
+    fields: { paciente_rut: '12.345.678-5', paciente_nombres: 'Ana', paciente_apellido_paterno: 'Tuki' },
+    pacienteId: pid,
+    now: T,
+  });
+  assert.equal(created.id, pid);
+  assert.equal(created.f.paciente_nombre, 'Tuki Ana');
+  assert.equal(created.ft['f.paciente_rut'], T);
+  // Fusiona campo nuevo sin perder los existentes.
+  const updated = buildPatient({
+    fields: { paciente_rut: '12.345.678-5', paciente_fono: '9999' },
+    current: created,
+    pacienteId: pid,
+    now: T + 10,
+  });
+  assert.equal(updated.f.paciente_nombre, 'Tuki Ana');
+  assert.equal(updated.f.paciente_fono, '9999');
+  // Si la ficha estaba eliminada, volver a ingresarla la restaura.
+  const deleted = deletePatient(updated, T + 20);
+  assert.equal(isDeletedPatient(deleted), true);
+  const restored = buildPatient({
+    fields: { paciente_rut: '12.345.678-5', paciente_nombres: 'Ana' },
+    current: deleted,
+    pacienteId: pid,
+    now: T + 30,
+  });
+  assert.equal(isDeletedPatient(restored), false);
 });
 
 test('relinkRecord: fecha el vínculo y una atención antigua sin fechas conserva las de sus campos', () => {

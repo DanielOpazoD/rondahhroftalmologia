@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tab, fillPatient, save, ajustes } from './helpers.js';
+import { openApp, tab, fillPatient, showPatientRecord, save, ajustes } from './helpers.js';
 
 /** Revisión automática WCAG 2.1 A/AA de lo que se ve en pantalla. */
 async function audit(page, where) {
@@ -36,10 +36,21 @@ test('accesibilidad: pestañas, diálogos, bloqueo y modo práctica sin infracci
   expect(h1.violations.map((v) => v.id)).toEqual([]);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oftalmología · Rondas HHR');
   const all = [];
+  // Estado vacío de Atención + diálogo de alta de paciente.
+  await tab(page, 'Atención');
+  all.push(...(await audit(page, 'Atención vacía')));
+  await tab(page, 'Pacientes');
+  await page.locator('#regAdd').click();
+  all.push(...(await audit(page, 'diálogo ingresar paciente')));
+  await page.locator('#patDlgCancel').click();
   // Datos para que las listas no estén vacías.
   await fillPatient(page, { nombre: 'Ana Accesible', rut: '12.345.678-5' });
   await save(page);
-  for (const t of ['Ingreso', 'Atención', 'Pacientes', 'Reportes', 'Ajustes']) {
+  await showPatientRecord(page, 'Ana Accesible');
+  await page.locator('#patNew').click();
+  all.push(...(await audit(page, 'diálogo nueva atención')));
+  await page.locator('#naCancel').click();
+  for (const t of ['Pacientes', 'Atención', 'Reportes', 'Ajustes']) {
     await tab(page, t);
     all.push(...(await audit(page, t)));
   }
@@ -68,25 +79,25 @@ test('accesibilidad: pestañas, diálogos, bloqueo y modo práctica sin infracci
   await page.locator('#lockGo').click();
   await page.goto('/?practica');
   all.push(...(await audit(page, 'modo práctica')));
-  all.push(...(await auditPracticeIntake(page, 'modo práctica')));
+  all.push(...(await auditPracticePatients(page, 'modo práctica')));
   expect(all, all.join('\n')).toEqual([]);
 });
 
-/** En práctica la lista de Ingreso trae pacientes ya atendidos: su estado «Atendido» (.state.done) también se audita. */
-async function auditPracticeIntake(page, where) {
+/** En práctica la lista de Pacientes trae pacientes «Por atender» (.state.pend) y atendidos: ambos se auditan. */
+async function auditPracticePatients(page, where) {
   await page.locator('#dlg').getByRole('button', { name: 'Continuar' }).click();
-  await tab(page, 'Ingreso');
-  await expect(page.locator('#ingList .state.done').first()).toBeVisible();
-  return audit(page, where + ' · Ingreso');
+  await tab(page, 'Pacientes');
+  await expect(page.locator('#regList .state.pend').first()).toBeVisible();
+  return audit(page, where + ' · Pacientes');
 }
 
 test('accesibilidad: modo práctica en tema oscuro sin infracciones WCAG A/AA', async ({ page }) => {
-  // La cabecera de práctica (marca en violeta) y los estados de Ingreso, con los colores del tema oscuro.
+  // La cabecera de práctica (marca en violeta) y los estados de Pacientes, con los colores del tema oscuro.
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/?practica');
   await expect(page.locator('#practiceBar')).toBeVisible();
   const all = await audit(page, 'oscuro práctica');
-  all.push(...(await auditPracticeIntake(page, 'oscuro práctica')));
+  all.push(...(await auditPracticePatients(page, 'oscuro práctica')));
   expect(all, all.join('\n')).toEqual([]);
 });
 
@@ -96,14 +107,14 @@ test('accesibilidad: tema oscuro y celular sin infracciones WCAG A/AA', async ({
   await fillPatient(page, { nombre: 'Ana Oscura', rut: '12.345.678-5' });
   await save(page);
   const all = [];
-  for (const t of ['Ingreso', 'Atención', 'Pacientes', 'Reportes', 'Ajustes']) {
+  for (const t of ['Pacientes', 'Atención', 'Reportes', 'Ajustes']) {
     await tab(page, t);
     all.push(...(await audit(page, 'oscuro ' + t)));
   }
   all.push(...(await auditGes(page, 'oscuro constancia GES')));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'light' });
-  for (const t of ['Ingreso', 'Atención', 'Pacientes']) {
+  for (const t of ['Pacientes', 'Atención']) {
     await tab(page, t);
     all.push(...(await audit(page, 'celular ' + t)));
   }
@@ -117,17 +128,17 @@ test('teclado: saltar al contenido, flechas entre pestañas y errores asociados 
   await expect(page.locator('.skip')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('#main')).toBeFocused();
-  await page.locator('#tab-t-at').focus();
+  await page.locator('#tab-t-reg').focus();
   await expect(page.locator('nav [role="tab"][tabindex="0"]')).toHaveCount(1);
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#tab-t-reg')).toBeFocused();
-  await expect(page.locator('#tab-t-reg')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#t-reg')).toBeVisible();
+  await expect(page.locator('#tab-t-at')).toBeFocused();
+  await expect(page.locator('#tab-t-at')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#t-at')).toBeVisible();
   await page.keyboard.press('End');
   await expect(page.locator('#tab-t-est')).toBeFocused();
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('#tab-t-ing')).toBeFocused();
-  await tab(page, 'Atención');
+  await expect(page.locator('#tab-t-reg')).toBeFocused();
+  await fillPatient(page, { nombre: 'Ana Teclado' });
   await page.locator('#fecha_atencion').fill('');
   await save(page);
   const desc = await page.locator('#fecha_atencion').getAttribute('aria-describedby');

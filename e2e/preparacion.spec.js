@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab, ajustes, nextFrames } from './helpers.js';
+import { openApp, tab, ajustes, fillPatient, openPatient, nextFrames } from './helpers.js';
 
 test('chequeo del equipo: indica qué falta y lleva a resolverlo; aparece solo tras días sin uso', async ({ page }) => {
   await openApp(page);
@@ -31,21 +31,19 @@ test('modo práctica: datos de ejemplo aparte, sin sincronización, y los reales
   // Al abrir (hay perfiles de ejemplo) se pregunta quién registra, antes de empezar a escribir.
   await expect(page.locator('#dlgTitle')).toHaveText('¿Quién registra?');
   await page.locator('#dlg').getByRole('button', { name: 'Continuar' }).click();
-  await tab(page, 'Ingreso');
-  await expect(page.locator('#ingList .prow')).toHaveCount(6);
-  await expect(page.locator('#ingPend')).toHaveText('5');
+  await tab(page, 'Pacientes');
+  await expect(page.locator('#regList .pitem')).toHaveCount(6);
+  await expect(page.locator('#regPend')).toContainText('Por atender · 5');
   await ajustes(page, 'Este equipo');
   await expect(page.locator('#syncUnavailable')).toContainText('modo práctica');
   await expect(page.locator('#syncSetup')).toBeHidden();
   // Los archivos descargados se distinguen.
-  await tab(page, 'Ingreso');
-  await page.locator('#ingList .pmain', { hasText: 'Ana Ejemplo Pakarati' }).click();
+  await openPatient(page, 'Ana Ejemplo Pakarati');
   await page.locator('#bPdf').click();
   const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /^PDF Hoja/ }).click()]);
   expect(pdf.suggestedFilename()).toMatch(/^PRACTICA_/);
   // Lo que se haga aquí no toca los datos reales.
-  await page.locator('#bNew').click();
-  await page.locator('#paciente_nombres').fill('Paciente Practicado');
+  await fillPatient(page, { nombre: 'Paciente Practicado' });
   await page.locator('#bSave').click();
   await expect(page.locator('#toast')).toContainText('Atención guardada');
   await page.locator('#practiceExit').click();
@@ -130,7 +128,7 @@ test('bloqueo robusto: no se imprime, Escape no lo cierra, queda sobre otros di�
   context,
 }) => {
   await openApp(page);
-  await page.locator('#paciente_nombres').fill('Paciente Confidencial');
+  await fillPatient(page, { nombre: 'Paciente Confidencial' });
   await setPin(page);
   await page.locator('#lockNow').click();
   const lock = page.locator('#lockDlg');
@@ -179,8 +177,7 @@ test('modo práctica: su perfil de sesión y sus respaldos no se mezclan con los
   await expect(page.locator('#dlgTitle')).toHaveText('¿Quién registra?');
   await page.locator('#dlg_perfil').selectOption({ label: 'Dra. Ejemplo · Médico/a' });
   await page.locator('#dlg').getByRole('button', { name: 'Continuar' }).click();
-  await tab(page, 'Atención');
-  await page.locator('#paciente_nombres').fill('Paciente de Práctica');
+  await fillPatient(page, { nombre: 'Paciente de Práctica' });
   await page.locator('#bSave').click();
   await expect(page.locator('#toast')).toContainText('Atención guardada');
   await ajustes(page, 'Datos');
@@ -226,6 +223,7 @@ test('registro de errores: un error inesperado queda registrado en Ajustes', asy
 
 test('almacenamiento: si una escritura falla, se avisa y se guarda al reintentar', async ({ page }) => {
   await openApp(page);
+  await fillPatient(page, { nombre: 'Paciente Sin Disco' });
   // Simula un disco lleno: las escrituras de IndexedDB fallan hasta que se «libera espacio».
   await page.evaluate(() => {
     const w = /** @type {any} */ (window);
@@ -236,7 +234,6 @@ test('almacenamiento: si una escritura falla, se avisa y se guarda al reintentar
       return orig.apply(this, a);
     };
   });
-  await page.locator('#paciente_nombres').fill('Paciente Sin Disco');
   await page.locator('#bSave').click();
   await expect(page.locator('#saveBar')).toBeVisible();
   await expect(page.locator('#saveText')).toHaveText(/no se pudieron? guardar en este equipo/);
