@@ -8,6 +8,7 @@
  *                                    p. ej. SYNC_TOKEN_SHA256_OFTALMOLOGIA
  */
 import { getStore } from '@netlify/blobs';
+import { createBlobStore } from '../../src/sync/blobStore.js';
 import { createSyncHandler } from '../../src/sync/server.js';
 import { createAccounts } from '../../src/sync/accounts.js';
 
@@ -20,7 +21,7 @@ const hex = (v) => (v || '').trim().toLowerCase();
 
 /** @param {Request} req */
 export default async (req) => {
-  const store = getStore({ name: 'hhr-rondas', consistency: 'strong' });
+  const store = createBlobStore(getStore({ name: 'hhr-rondas', consistency: 'strong' }));
   const handler = createSyncHandler({
     store,
     tokenHash: hashFor,

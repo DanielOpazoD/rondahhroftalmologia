@@ -5,6 +5,8 @@ import { buildAttentionPdf, pdfFileName } from '../../specialties/activa/index.j
 import { createSecret } from '../../core/pseudonym.js';
 import { attentionsOf } from '../../core/patient.js';
 import { packPatientDossier } from '../../core/patientDossier.js';
+import { buildFhirBundle, fhirFileName } from '../../core/fhir.js';
+import { can, PERMISSIONS } from '../../core/permissions.js';
 import { toast, download, copyText } from '../dom.js';
 import { withBusy } from '../busy.js';
 import { uiCopy } from '../modal.js';
@@ -112,6 +114,7 @@ export function outputActions(ctx, store) {
       const rec = /** @type {import('../../domain').Atencion} */ (atencion);
       const metas = rec.id ? store.loadAttachments(rec.id) : [];
       const n = metas.length;
+      const clinical = can(ctx.accounts?.user, PERMISSIONS.VER_CLINICO);
       const choice = await openMenu(
         button,
         [
@@ -122,10 +125,26 @@ export function outputActions(ctx, store) {
             hint: n ? `La hoja y ${n} ${n === 1 ? 'adjunto' : 'adjuntos'} en un solo PDF` : 'Esta atención no tiene adjuntos',
             disabled: !n,
           },
+          {
+            value: 'fhir',
+            label: 'HL7 FHIR Core-CL (JSON)',
+            hint: clinical
+              ? 'Interoperabilidad estructurada con CIE-10 hacia Eloísa (Ley 21.668)'
+              : 'Solo disponible para usuarios clínicos',
+            disabled: !clinical,
+          },
         ],
         { label: 'Descargar PDF' },
       );
       if (!choice) return undefined;
+      if (choice === 'fhir') {
+        const patient = rec.pacienteId ? store.getPatient(rec.pacienteId) : null;
+        const bundle = buildFhirBundle(rec, { patient, procs: ctx.procs, noteText: ctx.note(rec) });
+        download(JSON.stringify(bundle, null, 2), fhirFileName(rec), 'application/fhir+json');
+        if (rec.id) ctx.accounts?.event('atencion.fhir', rec.id);
+        toast('Bundle HL7 FHIR Core-CL descargado');
+        return undefined;
+      }
       const withAnnexes = choice === 'anexos';
       return withBusy(button, async () => {
         const r = await buildAttentionPdf(ctx.templateBytes(), rec, ctx.procs, ctx.pdfOptions());
@@ -176,7 +195,7 @@ export function outputActions(ctx, store) {
             await collectRecordAttachments(store, r.id, attachments, attachmentBytes);
           }
         }
-        const pack = packPatientDossier({ patient, records: recs, pdfs, auditDocs, attachments, attachmentBytes });
+        const pack = packPatientDossier({ patient, records: recs, procs: ctx.procs, pdfs, auditDocs, attachments, attachmentBytes });
         download(new Blob([/** @type {BlobPart} */ (pack.bytes)], { type: 'application/zip' }), pack.fileName, 'application/zip');
         ctx.accounts?.event('ficha.copia_paciente', pacienteId, { n: recs.length });
         const missing = pack.missingAttachments ? ` (${pack.missingAttachments} adjunto(s) aún no están en este equipo)` : '';

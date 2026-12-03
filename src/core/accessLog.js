@@ -32,6 +32,7 @@ export const EVENT_INFO = Object.freeze({
   'paciente.desbloquear': { label: 'Levantó el bloqueo de tratamiento (ARSOP)', group: 'escrituras' },
   'atencion.ver': { label: 'Abrió la atención', group: 'lecturas' },
   'atencion.pdf': { label: 'Descargó el PDF', group: 'lecturas' },
+  'atencion.fhir': { label: 'Descargó HL7 FHIR Core-CL (JSON)', group: 'lecturas' },
   'atencion.nota': { label: 'Copió la nota', group: 'lecturas' },
   'atencion.cerrar': { label: 'Cerró la atención clínica', group: 'escrituras' },
   'atencion.adenda': { label: 'Agregó una adenda clínica', group: 'escrituras' },

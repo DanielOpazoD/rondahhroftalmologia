@@ -1,5 +1,12 @@
 # Cambios
 
+## 2.44.0 — 2026-12-03
+
+### Cumplimiento normativo e interoperabilidad (Ley N° 21.719 · Ley N° 21.668) — Fase 3 (`M-14` a `M-16`)
+- **Puente de infraestructura 2027 (`M-14`):** nueva capa portable `BlobStore` (`src/sync/blobStore.js`) que envuelve `@netlify/blobs` en las cuatro funciones de servidor, incorpora adaptador HTTP/REST (`createHttpBlobStore`), adaptador atómico de disco (`scripts/fs-blob-store.mjs`), servidor autónomo SSMO (`scripts/server-onprem.mjs`) y verificador de conformidad (`verifyBlobStoreConformance`), junto a guía de migración y checklist DPA Art. 27 (`docs/cumplimiento/MIGRACION_INFRAESTRUCTURA_2027.md`).
+- **Paquete documental institucional SSMO (`M-15`):** documentos listos para gobernanza y auditoría en `docs/cumplimiento/` — EIPD Art. 15 ter, RAT declarando rol satélite Opción A hacia Eloísa, Protocolo de Notificación de Brechas Art. 14 sexies y Procedimiento de Custodia Dual de Llave `K`.
+- **Codificación CIE-10 y exportación HL7 FHIR Core-CL (`M-16`):** mapeo CIE-10 para todos los diagnósticos de Oftalmología y Otorrinolaringología (más extracción opcional en texto libre), generación de Bundle HL7 FHIR R4 / Core-CL (`Composition`, `Patient`, `Practitioner`, `Organization`, `Encounter`, `Condition`, `Procedure` y `Consent`) descargable desde **Atención → PDF → HL7 FHIR Core-CL (JSON)** con auditoría (`atencion.fhir`) e incrustado en `02_fhir_core_cl.json` dentro del expediente íntegro ZIP del paciente.
+
 ## 2.43.0 — 2026-12-03
 
 ### Cumplimiento normativo (Ley N° 20.584 · DS N° 41 · Ley N° 21.719) — Fases 0, 1 y 2 (`M-01` a `M-13`)

@@ -15,6 +15,7 @@ import { patientLabel } from './patient.js';
 import { isVoidedRecord, isClosedRecord, isInEloisa } from './fields.js';
 import { recordAddenda } from './lifecycle.js';
 import { consentLines } from './consent.js';
+import { buildPatientFhirCollection } from './fhir.js';
 import { fmtDate, fmtDateTime, todayIso, fileSafe, rutKey } from './format.js';
 
 /** @typedef {import('../domain').Paciente} Paciente */
@@ -115,6 +116,7 @@ function buildDossierIndex({ patient, records, attachments = [], now = new Date(
     'CONTENIDO DEL PAQUETE:',
     '- 00_indice_expediente.txt: esta carátula cronológica.',
     '- 01_expediente_portable.json: datos estructurados portables (ficha, atenciones, bitácora y metadatos de adjuntos).',
+    '- 02_fhir_core_cl.json: colección estructurada HL7 FHIR R4 / Core-CL con codificación CIE-10 (Ley N° 21.668).',
     '- atenciones/*.pdf: hojas clínicas en PDF de cada atención.',
     '- adjuntos/*: archivos adjuntos disponibles localmente en este equipo.',
   ];
@@ -169,11 +171,31 @@ function uniquePath(used, name) {
   return final;
 }
 
+/** Agrega adjuntos disponibles al ZIP y cuenta incluidos vs faltantes. @param {Adjunto[]} attachments @param {Map<string, Uint8Array>} attachmentBytes @param {Set<string>} used @param {{name: string, data: Uint8Array}[]} files */
+function appendAttachmentsToDossier(attachments, attachmentBytes, used, files) {
+  let includedAttachments = 0;
+  let missingAttachments = 0;
+  for (const a of attachments) {
+    const data = attachmentBytes.get(a.id);
+    if (!data) {
+      missingAttachments++;
+      continue;
+    }
+    const dot = a.nombre.lastIndexOf('.');
+    const ext = dot > 0 && a.nombre.length - dot <= 8 ? a.nombre.slice(dot) : '';
+    const stem = fileSafe(dot > 0 ? a.nombre.slice(0, dot) : a.nombre, 40);
+    files.push({ name: uniquePath(used, `adjuntos/${a.atencionId}_${stem}${ext}`), data });
+    includedAttachments++;
+  }
+  return { includedAttachments, missingAttachments };
+}
+
 /**
  * Empaqueta la copia íntegra del expediente del paciente en un archivo ZIP.
  * @param {{
  *   patient: Paciente,
  *   records: Atencion[],
+ *   procs?: import('../specialties/activa/config.js').ProcDef[],
  *   pdfs?: {name: string, bytes: Uint8Array}[],
  *   auditDocs?: Partial<AuditDoc>[],
  *   attachments?: Adjunto[],
@@ -185,6 +207,7 @@ function uniquePath(used, name) {
 export function packPatientDossier({
   patient,
   records,
+  procs = [],
   pdfs = [],
   auditDocs = [],
   attachments = [],
@@ -200,24 +223,15 @@ export function packPatientDossier({
       name: uniquePath(used, '01_expediente_portable.json'),
       data: utf8(JSON.stringify(buildDossierJson({ patient, records, auditDocs, attachments, now }), null, 2)),
     },
+    {
+      name: uniquePath(used, '02_fhir_core_cl.json'),
+      data: utf8(JSON.stringify(buildPatientFhirCollection({ patient, records, procs, now }), null, 2)),
+    },
   ];
   for (const pdf of pdfs) {
     files.push({ name: uniquePath(used, `atenciones/${pdf.name}`), data: pdf.bytes });
   }
-  let includedAttachments = 0;
-  let missingAttachments = 0;
-  for (const a of attachments) {
-    const data = attachmentBytes.get(a.id);
-    if (!data) {
-      missingAttachments++;
-      continue;
-    }
-    const dot = a.nombre.lastIndexOf('.');
-    const ext = dot > 0 && a.nombre.length - dot <= 8 ? a.nombre.slice(dot) : '';
-    const stem = fileSafe(dot > 0 ? a.nombre.slice(0, dot) : a.nombre, 40);
-    files.push({ name: uniquePath(used, `adjuntos/${a.atencionId}_${stem}${ext}`), data });
-    includedAttachments++;
-  }
+  const { includedAttachments, missingAttachments } = appendAttachmentsToDossier(attachments, attachmentBytes, used, files);
   return {
     bytes: createZip(files, now),
     fileName: dossierFileName(patient, now),

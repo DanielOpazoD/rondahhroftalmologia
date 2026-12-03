@@ -23,7 +23,7 @@ export const GES_PATOLOGIAS = Object.freeze([
   'Retinopatía del prematuro',
 ]);
 
-/** @typedef {{key: string, label: string}} CheckDef */
+/** @typedef {{key: string, label: string, cie10?: string, cie10Desc?: string}} CheckDef */
 
 /** @type {CheckDef[]} */
 export const ANTECEDENTES = [
@@ -50,19 +50,19 @@ export const SOLICITADOS = [
 
 /** @type {CheckDef[]} */
 export const DIAGNOSTICOS = [
-  { key: 'diagnostico_rdp', label: 'RDP' },
-  { key: 'diagnostico_rdnp', label: 'RDNP' },
-  { key: 'diagnostico_glaucoma', label: 'Glaucoma' },
-  { key: 'diagnostico_ddr', label: 'DDR' },
-  { key: 'diagnostico_dmre', label: 'DMRE' },
-  { key: 'diagnostico_uveitis', label: 'Uveítis' },
-  { key: 'diagnostico_catarata', label: 'Catarata' },
-  { key: 'diagnostico_presbicia', label: 'Presbicia' },
-  { key: 'diagnostico_miopia', label: 'Miopía' },
-  { key: 'diagnostico_astigmatismo', label: 'Astigmatismo' },
-  { key: 'diagnostico_hipermetropia', label: 'Hipermetropía' },
-  { key: 'diagnostico_ojo_seco', label: 'Ojo seco' },
-  { key: 'diagnostico_estrabismo', label: 'Estrabismo' },
+  { key: 'diagnostico_rdp', label: 'RDP', cie10: 'H36.0', cie10Desc: 'Retinopatía diabética proliferativa' },
+  { key: 'diagnostico_rdnp', label: 'RDNP', cie10: 'H36.0', cie10Desc: 'Retinopatía diabética no proliferativa' },
+  { key: 'diagnostico_glaucoma', label: 'Glaucoma', cie10: 'H40.9', cie10Desc: 'Glaucoma, no especificado' },
+  { key: 'diagnostico_ddr', label: 'DDR', cie10: 'H33.0', cie10Desc: 'Desprendimiento de la retina con ruptura retiniana' },
+  { key: 'diagnostico_dmre', label: 'DMRE', cie10: 'H35.3', cie10Desc: 'Degeneración de la mácula y del polo posterior del ojo' },
+  { key: 'diagnostico_uveitis', label: 'Uveítis', cie10: 'H20.9', cie10Desc: 'Iridociclitis / uveítis, no especificada' },
+  { key: 'diagnostico_catarata', label: 'Catarata', cie10: 'H26.9', cie10Desc: 'Catarata, no especificada' },
+  { key: 'diagnostico_presbicia', label: 'Presbicia', cie10: 'H52.4', cie10Desc: 'Presbicia' },
+  { key: 'diagnostico_miopia', label: 'Miopía', cie10: 'H52.1', cie10Desc: 'Miopía' },
+  { key: 'diagnostico_astigmatismo', label: 'Astigmatismo', cie10: 'H52.2', cie10Desc: 'Astigmatismo' },
+  { key: 'diagnostico_hipermetropia', label: 'Hipermetropía', cie10: 'H52.0', cie10Desc: 'Hipermetropía' },
+  { key: 'diagnostico_ojo_seco', label: 'Ojo seco', cie10: 'H04.1', cie10Desc: 'Síndrome de ojo seco / trastorno lagrimal' },
+  { key: 'diagnostico_estrabismo', label: 'Estrabismo', cie10: 'H50.9', cie10Desc: 'Estrabismo, no especificado' },
 ];
 
 /** Ojos posibles para un procedimiento realizado. */

@@ -18,6 +18,11 @@ const DOCS = [
   ...readdirSync(join(ROOT, 'docs/adr'))
     .filter((f) => f.endsWith('.md'))
     .map((f) => 'docs/adr/' + f),
+  ...(existsSync(join(ROOT, 'docs/cumplimiento'))
+    ? readdirSync(join(ROOT, 'docs/cumplimiento'))
+        .filter((f) => f.endsWith('.md'))
+        .map((f) => 'docs/cumplimiento/' + f)
+    : []),
 ].filter((f) => existsSync(join(ROOT, f)));
 
 /** Rutas de archivos del repo nombradas en un texto (sin comodines ni marcadores como `<id>`). @param {string} text */

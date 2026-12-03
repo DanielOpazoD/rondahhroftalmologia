@@ -11,7 +11,7 @@
 /** Identidad: `id` separa los datos en el servidor; `prefijo`, en el navegador. */
 export const ESPECIALIDAD = Object.freeze({ id: 'orl', nombre: 'Otorrinolaringología', prefijo: 'orl_' });
 
-/** @typedef {{key: string, label: string}} CheckDef */
+/** @typedef {{key: string, label: string, cie10?: string, cie10Desc?: string}} CheckDef */
 
 /**
  * `antecedente_cirugia` muestra el campo de detalle (#cxBox): la interfaz usa
@@ -37,14 +37,24 @@ export const SOLICITADOS = [
 
 /** @type {CheckDef[]} */
 export const DIAGNOSTICOS = [
-  { key: 'diagnostico_tapon_cerumen', label: 'Tapón de cerumen' },
-  { key: 'diagnostico_otitis_externa', label: 'Otitis externa' },
-  { key: 'diagnostico_otitis_media', label: 'Otitis media' },
-  { key: 'diagnostico_hipoacusia', label: 'Hipoacusia' },
-  { key: 'diagnostico_rinitis', label: 'Rinitis' },
-  { key: 'diagnostico_rinosinusitis', label: 'Rinosinusitis' },
-  { key: 'diagnostico_faringoamigdalitis', label: 'Faringoamigdalitis' },
-  { key: 'diagnostico_vertigo', label: 'Vértigo' },
+  { key: 'diagnostico_tapon_cerumen', label: 'Tapón de cerumen', cie10: 'H61.2', cie10Desc: 'Cerumen impactado' },
+  { key: 'diagnostico_otitis_externa', label: 'Otitis externa', cie10: 'H60.9', cie10Desc: 'Otitis externa, no especificada' },
+  { key: 'diagnostico_otitis_media', label: 'Otitis media', cie10: 'H66.9', cie10Desc: 'Otitis media, no especificada' },
+  { key: 'diagnostico_hipoacusia', label: 'Hipoacusia', cie10: 'H91.9', cie10Desc: 'Hipoacusia, no especificada' },
+  { key: 'diagnostico_rinitis', label: 'Rinitis', cie10: 'J30.4', cie10Desc: 'Rinitis alérgica, no especificada' },
+  {
+    key: 'diagnostico_rinosinusitis',
+    label: 'Rinosinusitis',
+    cie10: 'J32.9',
+    cie10Desc: 'Rinosinusitis / sinusitis crónica, no especificada',
+  },
+  {
+    key: 'diagnostico_faringoamigdalitis',
+    label: 'Faringoamigdalitis',
+    cie10: 'J03.9',
+    cie10Desc: 'Faringoamigdalitis aguda, no especificada',
+  },
+  { key: 'diagnostico_vertigo', label: 'Vértigo', cie10: 'H81.9', cie10Desc: 'Trastorno de la función vestibular (vértigo)' },
 ];
 
 /**

@@ -34,6 +34,7 @@ export const CLIENT_EVENTS = Object.freeze([
   'paciente.desbloquear',
   'atencion.ver',
   'atencion.pdf',
+  'atencion.fhir',
   'atencion.nota',
   'atencion.cerrar',
   'atencion.adenda',
