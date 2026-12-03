@@ -45,10 +45,16 @@ export function operativoId(nombre) {
  */
 /** @typedef {import('../domain').Operativo} Operativo */
 
+/** Especialidad/título opcional del perfil profesional cuando no está vacío. @param {{especialidad?: string}} m */
+function optionalProfileMeta(m) {
+  const especialidad = String(m.especialidad ?? '').trim();
+  return especialidad ? { especialidad } : {};
+}
+
 /**
  * Crea o normaliza un perfil de médico; null si no es válido.
  * Los perfiles de versiones anteriores (sin `rol`) son médicos.
- * @param {{nombre?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string, rut?: string, rol?: string, id?: string, created?: number, updated?: number}} [m]
+ * @param {{nombre?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string, rut?: string, especialidad?: string, rol?: string, id?: string, created?: number, updated?: number}} [m]
  * @param {number} [now]
  * @returns {Medico|null}
  */
@@ -64,12 +70,13 @@ export function makeMedico(m = {}, now = Date.now()) {
     nombre: n,
     ...nameParts(m),
     rut: r,
+    ...optionalProfileMeta(m),
     rol: profileRole(rol),
     created: created || now,
     updated: updated || now,
   };
 }
-const MEDICO_FIELDS = ['id', 'nombre', 'rut', 'rol', 'created', 'updated'];
+const MEDICO_FIELDS = ['id', 'nombre', 'rut', 'especialidad', 'rol', 'created', 'updated'];
 /** Clave de rol con forma válida (conocida o de una versión más nueva). */
 /** @type {(r: unknown) => r is string} */
 const isRoleKey = (r) => typeof r === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(r);

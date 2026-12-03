@@ -4,21 +4,21 @@
  * administrador, restablecer la clave y desactivar o reactivar.
  *
  * Todo lo sensible se calcula en este PC: el perfil se cifra con la clave del
- * equipo y la clave inicial (RUT sin dígito verificador) nunca viaja.
+ * equipo y la clave temporal aleatoria nunca viaja al servidor en texto plano.
  */
 import { nameParts, personName } from '../core/names.js';
 import { profileNameFields, profileNameValues } from './patientFields.js';
 import { ROLES } from '../config/catalogs.js';
-import { accountRut, initialPassword, newUserId, rutBody, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
+import { accountRut, generateTempPassword, newUserId, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
 import { rolLabel } from '../core/catalog.js';
-import { formatRut, fmtDate, normalizeText } from '../core/format.js';
-import { importEncKey } from '../sync/crypto.js';
+import { formatRut, fmtDate, isIsoDate, normalizeText } from '../core/format.js';
+import { importEncKey, generatePassphrase, deriveTeamKeys } from '../sync/crypto.js';
 import { createAccountsApi } from '../sync/accountsApi.js';
-import { decryptProfile, encryptProfile, credentialsFor } from '../sync/accountCrypto.js';
+import { decryptProfile, encryptProfile, credentialsFor, ACCOUNT_ITERATIONS } from '../sync/accountCrypto.js';
 import { $, toast, required } from './dom.js';
 import { html, setHtml } from './html.js';
 import { openDialog } from './dialog.js';
-import { uiAlert, uiConfirm } from './modal.js';
+import { uiAlert, uiConfirm, uiCopy } from './modal.js';
 import { icon } from './icons.js';
 import { TOPICS, tabTopic } from './events.js';
 
@@ -29,10 +29,27 @@ const ADMIN_OPTIONS = [
 ];
 
 /**
- * @typedef {{id: string, rol: string, admin: boolean, estado: string, debeCambiar: boolean, totpActivo?: boolean,
- *   respaldosRestantes?: number, tempExpira: number | null, creado: number, ultimoIngreso: number | null,
+ * @typedef {{id: string, rol: string, admin: boolean, estado: string, expiraEn?: number | null, iter?: number, debeCambiar: boolean, totpActivo?: boolean,
+ *   respaldosRestantes?: number, confidencialidadVersion?: string | null, tempExpira: number | null, creado: number, ultimoIngreso: number | null,
  *   bloqueadaHasta: number, nombre: string, rut: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} UsuarioVista
  */
+
+/** Convierte un epoch ms de vencimiento a fecha ISO `YYYY-MM-DD` ('' si no vence). @param {number | null | undefined} ms */
+const isoFromExpiry = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+
+/** Convierte una fecha ISO de vencimiento a fin del día UTC en ms (null si está vacía). @param {string | undefined} iso */
+const expiryFromIso = (iso) => (iso && isIsoDate(iso) ? Date.parse(`${iso}T23:59:59Z`) : null);
+
+/**
+ * Etiqueta de vencimiento de una cuenta temporal de ronda visitante ('' si es permanente).
+ * @param {number | null | undefined} expiraEn
+ * @param {number} now
+ */
+function expiryTag(expiraEn, now) {
+  if (!expiraEn) return '';
+  if (expiraEn <= now) return html`<span class="state bad">Cuenta vencida</span>`;
+  return html`<span class="tag soft">Vence ${fmtDate(isoFromExpiry(expiraEn))}</span>`;
+}
 
 /**
  * Cuenta tal como la entrega el servidor: el perfil (nombre, RUT) viene cifrado.
@@ -40,7 +57,7 @@ const ADMIN_OPTIONS = [
  */
 
 /**
- * Etiquetas de estado de una cuenta (administrador, desactivada, clave inicial, bloqueada).
+ * Etiquetas de estado de una cuenta (administrador, desactivada, vencimiento, clave inicial, bloqueada).
  * @param {UsuarioVista} u
  * @param {number} now
  */
@@ -48,6 +65,7 @@ function userTags(u, now) {
   return [
     u.admin && html`<span class="tag">Administrador/a</span>`,
     u.estado !== 'activo' && html`<span class="state bad">Desactivada</span>`,
+    u.estado === 'activo' && expiryTag(u.expiraEn, now),
     u.estado === 'activo' && (u.totpActivo ? html`<span class="tag">2FA activo</span>` : html`<span class="state pend">Sin 2FA</span>`),
     u.estado === 'activo' && u.debeCambiar && initialPasswordTag(u.tempExpira, now),
     u.bloqueadaHasta > now && html`<span class="state bad">Bloqueada por intentos</span>`,
@@ -80,6 +98,8 @@ export function initUsersView(ctx) {
   const api = createAccountsApi();
   /** @type {UsuarioVista[]} */
   let users = [];
+  /** Diagnóstico de secretos separados del servidor (solo admin, M-12). @type {{secretosSeparados: boolean, totpSeparado: boolean} | null} */
+  let serverSecurity = null;
   let loading = false;
 
   const isAdmin = () => Boolean(ctx.accounts?.user?.admin);
@@ -92,7 +112,8 @@ export function initUsersView(ctx) {
     loading = true;
     $('#usersList').setAttribute('aria-busy', 'true');
     try {
-      const { usuarios } = await api.usuarios(await token());
+      const { usuarios, seguridad } = await api.usuarios(await token());
+      serverSecurity = seguridad || null;
       const key = await importEncKey(teamKeyB64());
       users = await Promise.all(
         usuarios.map(async (/** @type {UsuarioServidor} */ u) => {
@@ -111,9 +132,94 @@ export function initUsersView(ctx) {
     }
   }
 
+  function renderSecurityCard() {
+    const secCard = $('#securityCard');
+    secCard.hidden = !isAdmin();
+    if (!isAdmin()) return;
+    const active = users.filter((u) => u.estado === 'activo');
+    const upgraded = active.filter((u) => (u.iter || 0) >= ACCOUNT_ITERATIONS).length;
+    const srv = serverSecurity;
+    const secretsText = !srv
+      ? 'Estado de secretos del servidor no disponible.'
+      : srv.secretosSeparados && srv.totpSeparado
+        ? 'Secretos del servidor separados (ACCOUNTS_SERVER_SECRET y TOTP_ENC_KEY activos).'
+        : 'Secretos del servidor usando SYNC_TOKEN_SHA256 (recomendado configurar ACCOUNTS_SERVER_SECRET y TOTP_ENC_KEY en Netlify).';
+    $('#secStatus').textContent =
+      `PBKDF2-SHA256 ${ACCOUNT_ITERATIONS.toLocaleString('es-CL')} iter.: ${upgraded}/${active.length} cuenta(s) activa(s) actualizadas (las previas migran solas al entrar). ${secretsText}`;
+  }
+
+  /** Flujo asistido para rotar la llave de cifrado del equipo `K` (M-12). */
+  function openRotateKeyDialog() {
+    if (!isAdmin()) return;
+    openDialog({
+      title: 'Rotar llave de cifrado del equipo (K)',
+      okLabel: 'Rotar llave ahora',
+      fields: [
+        {
+          id: 'actual',
+          label: 'Tu clave personal actual (confirma identidad)',
+          type: 'password',
+          placeholder: 'Escribe tu clave para autorizar',
+        },
+      ],
+      onSave: ({ actual }) => {
+        if (!actual) return 'Escribe tu clave personal actual.';
+        setTimeout(() => void runKeyRotation(actual), 0);
+        return null;
+      },
+    });
+  }
+
+  /** @param {string} currentPassword */
+  async function runKeyRotation(currentPassword) {
+    const ok = await uiConfirm({
+      title: 'Confirmar rotación de llave (K)',
+      message:
+        'Se generará una nueva llave de cifrado del equipo (100 bits), se re-cifrarán todos los datos en la nube, se cerrarán las sesiones de los demás usuarios y se emitirán claves temporales nuevas solo para las cuentas activas (las cuentas desactivadas o vencidas quedarán excluidas). ¿Continuar?',
+      tone: 'danger',
+      okLabel: 'Sí, rotar llave',
+    });
+    if (!ok) return;
+    try {
+      await load();
+      await ctx.sync?.syncNow();
+      const now = Date.now();
+      const activeUsers = users.filter((u) => u.estado === 'activo' && (!u.expiraEn || u.expiraEn > now));
+      const newPassphrase = generatePassphrase();
+      const derived = await deriveTeamKeys(newPassphrase);
+      const res = await required(ctx.accounts, 'ctx.accounts').rotateTeamKey({
+        currentPassword,
+        newTeamKeyB64: derived.encKey,
+        activeUsers,
+      });
+      await ctx.sync?.reencryptCloud();
+      await load();
+      const lines = [
+        `Nueva contraseña de respaldo del equipo: ${newPassphrase}`,
+        '',
+        ...(res.issued.length
+          ? [
+              `Claves temporales de un solo uso para cuentas activas (vencen en ${INITIAL_PASSWORD_HOURS} h):`,
+              ...res.issued.map((x) => `- ${x.nombre} (${formatRut(x.rut)}): ${x.tempPassword}`),
+            ]
+          : ['No hubo otras cuentas activas que actualizar.']),
+      ];
+      await uiCopy({
+        title: 'Llave de cifrado rotada',
+        message:
+          'Todos los datos en la nube fueron re-cifrados con la nueva llave K. Guarda esta contraseña de respaldo y entrega las claves temporales por un canal seguro:',
+        copyText: lines.join('\n'),
+        tone: 'ok',
+      });
+    } catch (e) {
+      uiAlert({ title: 'No se pudo rotar la llave', message: /** @type {Error} */ (e).message, tone: 'danger' });
+    }
+  }
+
   function render() {
     const card = $('#usersCard');
     card.hidden = !isAdmin();
+    renderSecurityCard();
     if (!isAdmin()) return;
     $('#usersCount').textContent = String(users.filter((u) => u.estado === 'activo').length);
     const fromProfiles = profilesWithoutAccount();
@@ -163,16 +269,19 @@ export function initUsersView(ctx) {
         ...profileNameFields(preset),
         { id: 'rol', label: 'Profesión', value: preset.rol || 'medico', options: ROLE_OPTIONS },
         { id: 'admin', label: 'Administrador/a', value: 'no', options: ADMIN_OPTIONS },
+        { id: 'expira', label: 'Vence el (opcional, ej. fin de ronda visitante)', type: 'date', value: '' },
       ],
       onSave: (values) => {
-        const { rut, rol, admin } = values;
+        const { rut, rol, admin, expira } = values;
         const parts = profileNameValues(values, preset);
         const nombre = personName(parts);
         if (!accountRut(rut)) return 'RUT inválido (revisa el dígito verificador).';
         if (nombre.length < 3) return 'Escribe el nombre completo.';
+        if (expira && !isIsoDate(expira)) return 'Fecha de vencimiento no válida.';
         if (users.some((u) => accountRut(u.rut) === accountRut(rut))) return 'Ya existe una cuenta con ese RUT.';
+        const expiraEn = expiryFromIso(expira);
         setTimeout(
-          /** @returns {undefined} */ () => void doCreate({ rut: accountRut(rut), nombre, ...parts, rol, admin: admin === 'si' }),
+          /** @returns {undefined} */ () => void doCreate({ rut: accountRut(rut), nombre, ...parts, rol, admin: admin === 'si', expiraEn }),
           0,
         );
         return null;
@@ -180,13 +289,14 @@ export function initUsersView(ctx) {
     });
   }
 
-  /** @param {import('../sync/accountCrypto.js').PerfilCuenta & {rol: string, admin: boolean}} p */
+  /** @param {import('../sync/accountCrypto.js').PerfilCuenta & {rol: string, admin: boolean, expiraEn: number | null}} p */
   async function doCreate(p) {
     try {
       const t = await token();
       const uid = newUserId();
       const { complemento } = await api.preparar(t, uid);
-      const c = await credentialsFor({ password: initialPassword(p.rut), teamKeyB64: teamKeyB64(), uid, complemento });
+      const tempPassword = generateTempPassword();
+      const c = await credentialsFor({ password: tempPassword, teamKeyB64: teamKeyB64(), uid, complemento });
       const perfil = await encryptProfile(await importEncKey(teamKeyB64()), uid, {
         nombre: p.nombre,
         ...nameParts(p),
@@ -198,6 +308,7 @@ export function initUsersView(ctx) {
         rut: p.rut,
         rol: p.rol,
         admin: p.admin,
+        expiraEn: p.expiraEn,
         perfil,
         sal: c.sal,
         iter: c.iter,
@@ -205,9 +316,10 @@ export function initUsersView(ctx) {
         envuelta: c.envuelta,
       });
       await load();
-      uiAlert({
+      await uiCopy({
         title: 'Cuenta creada',
-        message: `${p.nombre} entra con su RUT (${formatRut(p.rut)}) y la clave inicial ${rutBody(p.rut)}, que vence en ${INITIAL_PASSWORD_HOURS} horas. Al entrar, deberá crear su clave personal.`,
+        message: `${p.nombre} entra con su RUT (${formatRut(p.rut)}) y esta clave temporal de un solo uso (vence en ${INITIAL_PASSWORD_HOURS} horas). Entrégasela por un canal seguro; no se volverá a mostrar:`,
+        copyText: tempPassword,
         tone: 'ok',
       });
     } catch (e) {
@@ -252,16 +364,19 @@ export function initUsersView(ctx) {
         ...profileNameFields(u),
         { id: 'rol', label: 'Profesión', value: u.rol, options: ROLE_OPTIONS },
         { id: 'admin', label: 'Administrador/a', value: u.admin ? 'si' : 'no', options: ADMIN_OPTIONS },
+        { id: 'expira', label: 'Vence el (opcional; vacío = sin vencimiento)', type: 'date', value: isoFromExpiry(u.expiraEn) },
       ],
       onSave: (values) => {
-        const { rol, admin } = values;
+        const { rol, admin, expira } = values;
         const parts = profileNameValues(values, u);
         const nombre = personName(parts);
         if (nombre.length < 3) return 'Escribe el nombre completo.';
+        if (expira && !isIsoDate(expira)) return 'Fecha de vencimiento no válida.';
+        const expiraEn = expiryFromIso(expira);
         setTimeout(async () => {
           try {
             const perfil = await encryptProfile(await importEncKey(teamKeyB64()), u.id, { nombre, ...parts, rut: u.rut, rol });
-            await api.editar(await token(), { id: u.id, rol, admin: admin === 'si', perfil });
+            await api.editar(await token(), { id: u.id, rol, admin: admin === 'si', expiraEn, perfil });
             await load();
             toast('Usuario actualizado');
           } catch (e) {
@@ -277,7 +392,7 @@ export function initUsersView(ctx) {
   async function reset(u) {
     const ok = await uiConfirm({
       title: 'Restablecer clave',
-      message: `La clave de ${u.nombre} volverá a ser la inicial: su RUT sin dígito verificador (${rutBody(u.rut)}), válida por ${INITIAL_PASSWORD_HOURS} horas. Sus sesiones abiertas se cierran y al entrar deberá crear una clave nueva.`,
+      message: `Se generará una clave temporal aleatoria de un solo uso para ${u.nombre}, válida por ${INITIAL_PASSWORD_HOURS} horas. Sus sesiones abiertas se cierran y al entrar deberá crear una clave nueva.`,
       tone: 'warn',
       okLabel: 'Restablecer',
     });
@@ -285,10 +400,16 @@ export function initUsersView(ctx) {
     try {
       const t = await token();
       const { complemento } = await api.preparar(t, u.id, true);
-      const c = await credentialsFor({ password: initialPassword(u.rut), teamKeyB64: teamKeyB64(), uid: u.id, complemento });
+      const tempPassword = generateTempPassword();
+      const c = await credentialsFor({ password: tempPassword, teamKeyB64: teamKeyB64(), uid: u.id, complemento });
       await api.restablecer(t, { id: u.id, sal: c.sal, iter: c.iter, acceso: c.acceso, envuelta: c.envuelta });
       await load();
-      toast(`Clave de ${u.nombre} restablecida`);
+      await uiCopy({
+        title: 'Clave restablecida',
+        message: `Entrega esta clave temporal de un solo uso a ${u.nombre} por un canal seguro (vence en ${INITIAL_PASSWORD_HOURS} horas; no se volverá a mostrar):`,
+        copyText: tempPassword,
+        tone: 'ok',
+      });
     } catch (e) {
       uiAlert({ title: 'No se restableció la clave', message: /** @type {Error} */ (e).message, tone: 'danger' });
     }
@@ -342,6 +463,7 @@ export function initUsersView(ctx) {
   $('#usersAdd').addEventListener('click', () => create());
   $('#usersFromProfiles').addEventListener('click', createFromProfiles);
   $('#usersReload').addEventListener('click', /** @returns {undefined} */ () => void load());
+  $('#rotateKeyBtn').addEventListener('click', openRotateKeyDialog);
   $('#usersSearch').addEventListener('input', () => {
     const q = normalizeText($('#usersSearch').value);
     for (const row of /** @type {HTMLElement[]} */ ([...$('#usersList').querySelectorAll('.prow')])) {

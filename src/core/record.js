@@ -20,7 +20,10 @@ import { OJOS } from '../specialties/activa/config.js';
 import { validarClinico } from '../specialties/activa/validacion.js';
 import { migrate } from './migrations.js';
 import { refreshNames, nameParts, personName } from './names.js';
-import { todayIso, isIsoDate, isValidRut, rutKey, normalizeText, parseNumber, ageAt, compareCode } from './format.js';
+import { todayIso, isIsoDate, isTimeHm, isValidRut, rutKey, normalizeText, parseNumber, ageAt, compareCode } from './format.js';
+import { isVoidedRecord } from './fields.js';
+import { needsConsentWarning } from './consent.js';
+export { isVoidedRecord };
 
 /**
  * Atención recién creada en el formulario. Es una Atencion (normalizeRecord
@@ -33,7 +36,7 @@ import { todayIso, isIsoDate, isValidRut, rutKey, normalizeText, parseNumber, ag
 
 /**
  * Registro vacío listo para completar.
- * @param {{n?: string, r?: string, op?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} [medico] datos recordados del médico
+ * @param {{n?: string, r?: string, op?: string, esp?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} [medico] datos recordados del médico
  * @returns {AtencionEnBlanco}
  */
 export function blankRecord(medico = {}, now = new Date()) {
@@ -50,6 +53,7 @@ export function blankRecord(medico = {}, now = new Date()) {
       medico_nombre: medico.n || '',
       ...Object.fromEntries(Object.entries(nameParts(medico)).map(([k, v]) => ['medico_' + k, v])),
       medico_rut: medico.r || '',
+      ...(medico.esp ? { medico_especialidad: medico.esp } : {}),
       operativo: medico.op || '',
     },
   };
@@ -119,6 +123,42 @@ export function isValidId(id) {
  */
 export const isSavedRecord = (r) => isValidId(r.id);
 
+/**
+ * Filtra solo las atenciones vigentes (excluye las anuladas lógicamente).
+ * @template {{f?: Record<string, string | undefined>}} T
+ * @param {T[]} records
+ * @returns {T[]}
+ */
+export const activeRecords = (records) => records.filter((r) => !isVoidedRecord(r));
+
+/**
+ * Marca una atención clínica como anulada lógicamente (inmutable, sincronizable campo a campo).
+ * @param {import('../domain').Atencion} rec
+ * @param {{motivo: string, autor?: string, autorId?: string, at?: number}} o
+ * @returns {import('../domain').Atencion}
+ */
+export function voidRecord(rec, { motivo, autor, autorId, at = Date.now() }) {
+  const reason = String(motivo || '').trim();
+  if (reason.length < 4) throw new Error('Indica el motivo de la anulación (al menos 4 caracteres).');
+  const r = normalizeRecord(rec);
+  const stamp = Math.max(at, (r.updated || 0) + 1);
+  r.ft = { ...(r.ft || {}) };
+  r.f.anulada_en = new Date(at).toISOString();
+  r.f.anulada_motivo = reason;
+  r.ft['f.anulada_en'] = stamp;
+  r.ft['f.anulada_motivo'] = stamp;
+  if (autor) {
+    r.f.anulada_por = String(autor);
+    r.ft['f.anulada_por'] = stamp;
+  }
+  if (autorId) {
+    r.f.anulada_por_id = String(autorId);
+    r.ft['f.anulada_por_id'] = stamp;
+  }
+  r.updated = stamp;
+  return normalizeRecord(r);
+}
+
 /** Claves aceptadas en f / checks / proc (evita `__proto__` y similares en datos externos). */
 const SAFE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
@@ -155,9 +195,20 @@ export function validateRecord(rec, now = new Date()) {
   checkIdentity(f, warn, error);
   checkDates(f, warn, error, todayIso(now));
   checkDemographics(f, warn);
+  checkConsent(rec, warn);
   // Validaciones clínicas propias de la especialidad activa.
   validarClinico(rec, warn, (msg) => v.warnings.push(msg));
   return v;
+}
+
+/** Consentimiento informado ante procedimientos con riesgo y validez de fecha (Ley 20.584). @param {import('../domain').Atencion} rec @param {Avisar} warn */
+function checkConsent(rec, warn) {
+  const f = rec.f || {};
+  if (f.consentimiento_fecha && !isIsoDate(f.consentimiento_fecha)) {
+    warn('consentimiento_fecha', 'Fecha de consentimiento no válida');
+  }
+  const msg = needsConsentWarning(rec);
+  if (msg) warn('consentimiento_estado', msg);
 }
 
 /**
@@ -175,19 +226,22 @@ function checkIdentity(f, warn, error) {
   if (f.medico_rut?.trim() && !isValidRut(f.medico_rut)) warn('medico_rut', 'RUT del médico inválido');
 }
 
-/** Fecha de atención (requerida, no futura) y de nacimiento (válida y plausible). @param {Record<string, string>} f @param {Avisar} warn @param {MarcarError} error @param {string} today */
+/** Fecha de nacimiento válida y plausible respecto de la fecha de atención. @param {string | undefined} fnac @param {string} fecha @param {string} today @param {Avisar} warn */
+function checkBirthDate(fnac, fecha, today, warn) {
+  if (!fnac) return;
+  if (!isIsoDate(fnac)) return warn('paciente_fnac', 'Fecha de nacimiento no válida');
+  if (fecha && fnac > fecha) return warn('paciente_fnac', 'Nacimiento posterior a la fecha de atención');
+  const edad = ageAt(fnac, fecha || today);
+  if (edad !== null && edad > LIMITS.edadMax) warn('paciente_fnac', 'Fecha de nacimiento implausible');
+}
+
+/** Fecha y hora de atención (requerida, no futura) y fecha de nacimiento (válida y plausible). @param {Record<string, string>} f @param {Avisar} warn @param {MarcarError} error @param {string} today */
 function checkDates(f, warn, error, today) {
   const fecha = isIsoDate(f.fecha_atencion) ? f.fecha_atencion : '';
   if (!fecha) error('fecha_atencion', 'Falta la fecha de atención', 'Requerida');
   else if (fecha > today) warn('fecha_atencion', 'La fecha de atención es futura');
-  if (!f.paciente_fnac) return;
-  if (!isIsoDate(f.paciente_fnac)) warn('paciente_fnac', 'Fecha de nacimiento no válida');
-  else if (fecha && f.paciente_fnac > fecha) warn('paciente_fnac', 'Nacimiento posterior a la fecha de atención');
-  else {
-    // Sin edad (null) cuando, sin fecha de atención, el nacimiento es posterior a hoy.
-    const edad = ageAt(f.paciente_fnac, fecha || today);
-    if (edad !== null && edad > LIMITS.edadMax) warn('paciente_fnac', 'Fecha de nacimiento implausible');
-  }
+  if (f.hora_atencion && !isTimeHm(f.hora_atencion)) warn('hora_atencion', 'Hora de atención no válida (HH:MM)');
+  checkBirthDate(f.paciente_fnac, fecha, today, warn);
 }
 
 /** Edad (años enteros 0–120) y sexo del catálogo. @param {Record<string, string>} f @param {Avisar} warn */
@@ -234,6 +288,7 @@ export function findDuplicate(rec, records) {
   return records.find(
     (r) =>
       r.id !== rec.id &&
+      !isVoidedRecord(r) &&
       r.f?.fecha_atencion === rec.f?.fecha_atencion &&
       (patientIdentityKey(r) === patientIdentityKey(rec) || patientKey(r).key === key),
   );

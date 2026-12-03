@@ -2,7 +2,7 @@
  * Acciones sobre pacientes: preingreso, nueva atención para un paciente,
  * completar datos desde su ficha y mantener las fichas al día.
  */
-import { blankRecord, applyBirthDate } from '../../core/record.js';
+import { blankRecord, applyBirthDate, isVoidedRecord } from '../../core/record.js';
 import {
   patientFields,
   missingPatients,
@@ -30,7 +30,7 @@ import {
   rutOwner,
 } from '../../app/attentions.js';
 import { SEXOS } from '../../config/catalogs.js';
-import { formatRut, isValidRut, todayIso } from '../../core/format.js';
+import { formatRut, isValidRut, todayIso, hospitalDateTime } from '../../core/format.js';
 import { openDialog } from '../dialog.js';
 import { uiConfirm } from '../modal.js';
 import { hasNameParts, NAME_PARTS, refreshNames } from '../../core/names.js';
@@ -76,6 +76,7 @@ export function patientActions(ctx, store) {
       }
     });
     if (!done) return;
+    ctx.accounts?.event('paciente.editar', p.id);
     // La atención abierta de este paciente muestra los datos corregidos.
     const open = r.records.find((x) => x.after.id === ctx.rec.id);
     if (open && !ctx.dirty) ctx.loadIntoForm(open.after);
@@ -119,6 +120,7 @@ export function patientActions(ctx, store) {
     const existed = Boolean(existing && !isDeletedPatient(existing));
     const next = buildPatient({ fields: intake.f, current: existing, pacienteId: intake.pacienteId, now: clock.tick() });
     if (!ctx.persist(() => store.upsertPatient(next))) return { ok: false };
+    ctx.accounts?.event(existed ? 'paciente.editar' : 'paciente.crear', intake.pacienteId);
     ctx.emit(TOPICS.DATOS);
     ctx.sync?.schedule();
     const label = next.f?.paciente_nombre || next.f?.paciente_rut || 'Paciente';
@@ -154,14 +156,18 @@ export function patientActions(ctx, store) {
       if (!intake) return { ok: false };
       const { f, pacienteId } = intake;
       /** @type {AtencionGuardada | undefined} */
-      const existing = ctx.records.find((/** @type {AtencionGuardada} */ r) => r.pacienteId === pacienteId && r.f.fecha_atencion === fecha);
+      const existing = ctx.records.find(
+        (/** @type {AtencionGuardada} */ r) => !isVoidedRecord(r) && r.pacienteId === pacienteId && r.f.fecha_atencion === fecha,
+      );
       if (existing) {
         toast(`${existing.f.paciente_nombre || existing.f.paciente_rut} ya está en la lista de ese día`, 3500);
         return { ok: true, id: existing.id, pacienteId, existed: true };
       }
       await ctx.ensureUser();
       const now = clock.tick();
-      const saved = buildAdmission({ fields: f, fecha, operativo, master: store.getPatient(pacienteId), pacienteId, now });
+      const master = store.getPatient(pacienteId);
+      const existed = Boolean(master && !isDeletedPatient(master));
+      const saved = buildAdmission({ fields: f, fecha, operativo, master, pacienteId, now });
       const ok = ctx.persist(() => {
         ctx.records = store.upsertRecord(saved);
         ctx.syncPatientFromRecord(saved);
@@ -174,6 +180,7 @@ export function patientActions(ctx, store) {
         if (entry) store.addAuditEntry(saved.id, entry);
       });
       if (!ok) return { ok: false };
+      ctx.accounts?.event(existed ? 'paciente.editar' : 'paciente.crear', pacienteId);
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
       toast(`${saved.f.paciente_nombre || saved.f.paciente_rut} agregado a la lista`);
@@ -194,6 +201,7 @@ export function patientActions(ctx, store) {
       Object.assign(ctx.rec.f, patientFields(p.f));
       if (operativo !== undefined) ctx.rec.f.operativo = operativo;
       if (fecha) ctx.rec.f.fecha_atencion = fecha;
+      ctx.rec.f.hora_atencion = hospitalDateTime().hora;
       ctx.rec.pacienteId = pacienteId;
       applyBirthDate(ctx.rec);
       stampChanges(ctx.rec, { f: {} }, clock.tick());
@@ -316,6 +324,7 @@ export function patientActions(ctx, store) {
         }
       });
       if (!done) return false;
+      ctx.accounts?.event('paciente.unir', keepId);
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
       toast('Fichas unidas');
@@ -344,6 +353,7 @@ export function patientActions(ctx, store) {
       await ctx.ensureUser();
       if (!ctx.persist(() => store.savePatients([deletePatient(p, clock.tick())]))) return false;
       await store.flush();
+      ctx.accounts?.event('paciente.eliminar', id);
       if (ctx.openPatientId === id) ctx.openPatientId = null;
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
@@ -361,40 +371,18 @@ export function patientActions(ctx, store) {
       const p = store.getPatient(id);
       if (!p) return;
       const f = p.f || {};
-      // Nombre: apellidos y nombres separados; un nombre antiguo (un solo texto) se muestra sin repartirlo.
       const person = {
         nombre: f.paciente_nombre || '',
         ...Object.fromEntries(NAME_PARTS.filter((k) => Object.hasOwn(f, 'paciente_' + k)).map((k) => [k, f['paciente_' + k]])),
       };
       openDialog({
         title: 'Editar datos del paciente',
-        fields: [
-          { id: 'paciente_rut', label: 'RUT', value: f.paciente_rut || '', placeholder: '12.345.678-9' },
-          ...profileNameFields(person),
-          { id: 'paciente_fnac', label: 'Fecha de nacimiento', type: 'date', value: f.paciente_fnac || '' },
-          {
-            id: 'paciente_sexo',
-            label: 'Sexo',
-            value: f.paciente_sexo || '',
-            options: [{ value: '', label: '—' }, ...SEXOS.map((s) => ({ value: s.key, label: s.label }))],
-          },
-          { id: 'paciente_fono', label: 'Fono', value: f.paciente_fono || '' },
-        ],
+        fields: patientEditFields(f, person),
         onSave: (v) => {
-          if (v.paciente_rut && !isValidRut(v.paciente_rut)) return 'RUT inválido (revisa el dígito verificador).';
-          const names = profileNameValues(v, person);
-          /** @type {Record<string, string>} */
-          const out = {
-            paciente_rut: v.paciente_rut ? formatRut(v.paciente_rut) : '',
-            paciente_fnac: v.paciente_fnac,
-            paciente_sexo: v.paciente_sexo,
-            paciente_fono: v.paciente_fono,
-            ...Object.fromEntries(Object.entries(names).map(([k, x]) => ['paciente_' + k, x])),
-          };
-          refreshNames(out); // el nombre completo se arma con apellidos y nombres
-          if (!out.paciente_rut && !out.paciente_nombre?.trim()) return 'Indica al menos el nombre o el RUT.';
+          const parsed = parsePatientEdit(v, person);
+          if ('error' in parsed) return parsed.error;
           setTimeout(() => {
-            void applyPatientEdit(p, out);
+            void applyPatientEdit(p, parsed.out);
           }, 0);
           return null;
         },
@@ -413,4 +401,38 @@ export function patientActions(ctx, store) {
       ctx.emit(TOPICS.DATOS);
     },
   };
+}
+
+/** Opciones de catálogo con valor vacío inicial «—». @param {readonly {key: string, label: string}[]} list */
+const catalogOptions = (list) => [{ value: '', label: '—' }, ...list.map((x) => ({ value: x.key, label: x.label }))];
+
+/** Campos del diálogo de edición de ficha del paciente. @param {Record<string, string>} f @param {Record<string, string>} person */
+function patientEditFields(f, person) {
+  const val = (/** @type {string} */ k) => f[k] || '';
+  return [
+    { id: 'paciente_rut', label: 'RUT', value: val('paciente_rut'), placeholder: '12.345.678-9' },
+    ...profileNameFields(person),
+    { id: 'paciente_fnac', label: 'Fecha de nacimiento', type: 'date', value: val('paciente_fnac') },
+    { id: 'paciente_sexo', label: 'Sexo registral', value: val('paciente_sexo'), options: catalogOptions(SEXOS) },
+    { id: 'paciente_fono', label: 'Fono', value: val('paciente_fono') },
+  ];
+}
+
+/** Valida y arma el objeto de campos editados de una ficha de paciente. @param {Record<string, string>} v @param {Record<string, string>} person */
+function parsePatientEdit(v, person) {
+  if (v.paciente_rut && !isValidRut(v.paciente_rut)) {
+    return { error: 'RUT inválido (revisa el dígito verificador).' };
+  }
+  const names = profileNameValues(v, person);
+  /** @type {Record<string, string>} */
+  const out = {
+    paciente_rut: v.paciente_rut ? formatRut(v.paciente_rut) : '',
+    paciente_fnac: v.paciente_fnac,
+    paciente_sexo: v.paciente_sexo,
+    paciente_fono: v.paciente_fono,
+    ...Object.fromEntries(Object.entries(names).map(([k, x]) => ['paciente_' + k, x])),
+  };
+  refreshNames(out);
+  if (!out.paciente_rut && !out.paciente_nombre?.trim()) return { error: 'Indica al menos el nombre o el RUT.' };
+  return { out };
 }

@@ -38,7 +38,7 @@ async function submitTotp(page, code) {
   await page.locator('#totpGo').click();
 }
 
-/** Activa las cuentas desde Ajustes (PC con la contraseña del equipo): primer administrador. */
+/** Activa las cuentas desde Ajustes (PC con la contraseña del equipo): devuelve la clave temporal aleatoria. */
 async function activateAccounts(page) {
   await ajustes(page, 'Este equipo');
   await page.locator('#acctActivateBtn').click();
@@ -48,10 +48,13 @@ async function activateAccounts(page) {
   await expect(page.locator('#msgTitle')).toHaveText('Activar cuentas de usuario');
   await page.locator('#msgDlg').getByRole('button', { name: 'Activar' }).click();
   await expect(page.locator('#msgTitle')).toHaveText('Cuentas activadas', { timeout: 20_000 });
-  await page.locator('#msgDlg').getByRole('button').first().click();
+  const tempPassword = await page.locator('#msgCopy').inputValue();
+  expect(tempPassword).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+  await page.locator('#msgOk').click();
+  return tempPassword;
 }
 
-test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con la sesión; otros PC deben entrar', async ({ browser }) => {
+test('cuentas: activar, clave temporal aleatoria, 2FA, cifrado en reposo y bloqueo que limpia memoria', async ({ browser }) => {
   const [ca, cb, cc] = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()]);
   const [A, B, C] = await Promise.all([ca.newPage(), cb.newPage(), cc.newPage()]);
   // A y B sincronizan con la contraseña del equipo (como hasta ahora).
@@ -64,9 +67,11 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await save(A);
   await syncNow(A);
 
-  // A activa las cuentas y entra con su RUT sin dígito verificador.
-  await activateAccounts(A);
+  // A activa las cuentas: el RUT sin dígito verificador NO sirve; entra con la clave temporal aleatoria.
+  const adminTemp = await activateAccounts(A);
   await login(A, RUT, '17752753');
+  await expect(A.locator('#loginErr')).toContainText('incorrectos');
+  await login(A, RUT, adminTemp);
   await expect(A.locator('#pwForm')).toBeVisible();
   await expect(A.locator('#pwHint')).toContainText(NOMBRE);
   // La clave nueva cumple las reglas.
@@ -151,16 +156,16 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await tab(C, 'Pacientes');
   await expect(C.locator('#regList')).toContainText('Paciente Antes De Cuentas');
 
-  // Bloquear: pide la clave de la persona.
+  // Bloquear (M-05): cierra sesión real, recarga y limpia memoria/DOM (no solo oculta con CSS).
   await C.locator('#userChip').click();
   await C.getByRole('menuitem', { name: /Bloquear/ }).click();
-  await expect(C.locator('#lockTitle')).toHaveText('Sesión bloqueada');
-  await C.locator('#lockPin').fill('Mala123');
-  await C.locator('#lockGo').click();
-  await expect(C.locator('#lockErr')).toHaveText('Clave incorrecta.');
-  await C.locator('#lockPin').fill('Ojo#2026');
-  await C.locator('#lockGo').click();
-  await expect(C.locator('#lockDlg')).toBeHidden();
+  await expect(C.locator('#loginDlg')).toBeVisible({ timeout: 20_000 });
+  await expect(C.locator('#regList')).not.toContainText('Paciente Antes De Cuentas');
+  await login(C, RUT, 'Ojo#2026');
+  await submitTotp(C, backups[2]);
+  await expect(C.locator('#loginDlg')).toBeHidden();
+  await tab(C, 'Pacientes');
+  await expect(C.locator('#regList')).toContainText('Paciente Antes De Cuentas');
 
   // Cerrar sesión y entrar SIN conexión con clave + Google Authenticator local.
   await C.locator('#userChip').click();
@@ -173,7 +178,7 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
   await expect(C.locator('#toast')).toContainText('Sin conexión');
   // Al volver la conexión, pide el código 2FA para reconectar y sincronizar.
   await cc.setOffline(false);
-  await submitTotp(C, backups[2]);
+  await submitTotp(C, backups[3]);
   await expect(C.locator('#loginDlg')).toBeHidden();
   await syncNow(C);
   await Promise.all([ca.close(), cb.close(), cc.close()]);
@@ -183,8 +188,8 @@ test('cuentas: activar, primer ingreso con el RUT, crear clave, sincronizar con 
 async function adminReady(page) {
   await openApp(page);
   await activateSync(page);
-  await activateAccounts(page);
-  await login(page, RUT, '17752753');
+  const temp = await activateAccounts(page);
+  await login(page, RUT, temp);
   await page.locator('#pwNew').fill('Ojo#2026');
   await page.locator('#pwNew2').fill('Ojo#2026');
   await page.locator('#pwGo').click();
@@ -199,15 +204,17 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   const card = A.locator('#usersCard');
   await expect(card).toBeVisible();
   await expect(card.locator('#usersList')).toContainText(NOMBRE);
-  // Alta de una administrativa.
+  // Alta de una administrativa: genera clave temporal aleatoria (no el RUT).
   await A.locator('#usersAdd').click();
   await A.locator('#dlg_rut').fill('11.111.111-1');
   await A.locator('#dlg_nombres').fill('Ana Admisión');
   await A.locator('#dlg_rol').selectOption('administrativo');
   await A.locator('#dlgOk').click();
   await expect(A.locator('#msgTitle')).toHaveText('Cuenta creada', { timeout: 20_000 });
-  await expect(A.locator('#msgDlg')).toContainText('11111111');
-  await A.locator('#msgDlg').getByRole('button').first().click();
+  const anaTemp1 = await A.locator('#msgCopy').inputValue();
+  expect(anaTemp1).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+  await expect(A.locator('#msgDlg')).not.toContainText('11111111');
+  await A.locator('#msgOk').click();
   await expect(card.locator('#usersList')).toContainText('Ana Admisión');
   await expect(card.locator('#usersList')).toContainText('Clave inicial');
   // RUT repetido.
@@ -218,9 +225,9 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   await expect(A.locator('#dlgErr')).toHaveText('Ya existe una cuenta con ese RUT.');
   await A.locator('#dlg').getByRole('button', { name: 'Cancelar' }).click();
 
-  // Ana entra en otro PC, crea su clave y activa Google Authenticator; no ve la administración de usuarios.
+  // Ana entra en otro PC con la clave temporal aleatoria, crea su clave y activa Google Authenticator.
   await B.goto('/');
-  await login(B, '11.111.111-1', '11111111');
+  await login(B, '11.111.111-1', anaTemp1);
   await B.locator('#pwNew').fill('Admis#01');
   await B.locator('#pwNew2').fill('Admis#01');
   await B.locator('#pwGo').click();
@@ -245,7 +252,7 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   await B.locator('#syncNowBtn').click();
   await expect(B.locator('#loginDlg')).toBeVisible({ timeout: 20_000 });
   await expect(B.locator('#loginErr')).toContainText('desactivada');
-  // Reactivar, restablecer clave y restablecer 2FA: vuelve a entrar con la clave inicial y re-enrola QR.
+  // Reactivar, restablecer clave (nueva clave temporal aleatoria) y restablecer 2FA.
   await ana.getByRole('button', { name: 'Reactivar' }).click();
   await expect(ana).not.toContainText('Desactivada', { timeout: 20_000 });
   await ana.getByRole('button', { name: 'Restablecer 2FA' }).click();
@@ -253,14 +260,19 @@ test('usuarios: el administrador crea, restablece y desactiva cuentas; siempre q
   await expect(ana).toContainText('Sin 2FA', { timeout: 20_000 });
   await ana.getByRole('button', { name: /Restablecer la clave/ }).click();
   await A.locator('#msgDlg').getByRole('button', { name: 'Restablecer' }).click();
+  await expect(A.locator('#msgTitle')).toHaveText('Clave restablecida', { timeout: 20_000 });
+  const anaTemp2 = await A.locator('#msgCopy').inputValue();
+  expect(anaTemp2).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+  expect(anaTemp2).not.toBe(anaTemp1);
+  await A.locator('#msgOk').click();
   await expect(ana).toContainText('Clave inicial', { timeout: 20_000 });
-  await login(B, '11.111.111-1', '11111111');
+  await login(B, '11.111.111-1', anaTemp2);
   await expect(B.locator('#pwForm')).toBeVisible();
   expect(anaMfa.backups).toHaveLength(8);
   await Promise.all([ca.close(), cb.close()]);
 });
 
-/** Crea una cuenta desde el panel de usuarios (el administrador ya está en Ajustes). */
+/** Crea una cuenta desde el panel de usuarios (el administrador ya está en Ajustes) y devuelve su clave temporal. */
 async function createUser(page, { rut, nombre, rol }) {
   await page.locator('#usersAdd').click();
   await page.locator('#dlg_rut').fill(rut);
@@ -268,10 +280,14 @@ async function createUser(page, { rut, nombre, rol }) {
   await page.locator('#dlg_rol').selectOption(rol);
   await page.locator('#dlgOk').click();
   await expect(page.locator('#msgTitle')).toHaveText('Cuenta creada', { timeout: 20_000 });
-  await page.locator('#msgDlg').getByRole('button').first().click();
+  const tempPassword = await page.locator('#msgCopy').inputValue();
+  await page.locator('#msgOk').click();
+  return tempPassword;
 }
 
-test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingreso y no cambia ajustes', async ({ browser }) => {
+test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingreso y no descarga respaldos ni nóminas', async ({
+  browser,
+}) => {
   const [ca, cb] = await Promise.all([browser.newContext(), browser.newContext()]);
   const [A, B] = await Promise.all([ca.newPage(), cb.newPage()]);
   await adminReady(A);
@@ -280,10 +296,10 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await save(A);
   await syncNow(A);
   await ajustes(A, 'Administración');
-  await createUser(A, { rut: '11.111.111-1', nombre: 'Ana Admisión', rol: 'administrativo' });
+  const anaTemp = await createUser(A, { rut: '11.111.111-1', nombre: 'Ana Admisión', rol: 'administrativo' });
 
   await B.goto('/');
-  await login(B, '11.111.111-1', '11111111');
+  await login(B, '11.111.111-1', anaTemp);
   await B.locator('#pwNew').fill('Admis#01');
   await B.locator('#pwNew2').fill('Admis#01');
   await B.locator('#pwGo').click();
@@ -311,12 +327,19 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   // Hace el ingreso desde Pacientes.
   await registerPatient(B, { nombre: 'Paciente Ingresado Por Admisión', queue: true });
   await expect(B.locator('#regList')).toContainText('Paciente Ingresado Por Admisión');
-  // No cambia ajustes del sistema.
+  // No cambia ajustes ni descarga respaldos, tabla de correspondencia, nómina nominal o PDFs masivos (M-02).
+  await tab(B, 'Reportes');
+  await expect(B.locator('#anKey')).toBeHidden();
+  await B.locator('#repDownload').click();
+  const bMenu = B.getByRole('menu', { name: 'Descargar' });
+  await expect(bMenu.getByRole('menuitem')).toHaveCount(3);
+  await expect(bMenu.getByRole('menuitem', { name: /Nómina nominal|PDF de cada atención/ })).toHaveCount(0);
+  await B.keyboard.press('Escape');
   await ajustes(B, 'Listas');
   await expect(B.locator('#ajt-admin')).toBeHidden();
   for (const [sec, ids] of [
     ['Listas', ['#ajAdd', '#medAdd', '#opAdd']],
-    ['Datos', ['#bkImpBtn', '#wipe']],
+    ['Datos', ['#bkExp', '#bkImpBtn', '#purgeCard', '#wipe']],
   ]) {
     await ajustes(B, sec);
     for (const id of ids) await expect(B.locator(id)).toBeHidden();
@@ -345,6 +368,7 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   await expect(result).toContainText('Abrió la ficha');
   await expect(result).toContainText('Abrió la atención');
   await expect(result).toContainText('Descargó el PDF');
+  await expect(result).toContainText('Ingresó un paciente');
   await expect(result).toContainText('Paciente Clínico');
   await expect(result).toContainText('Guardó cambios'); // su ingreso
   await A.locator('#audGroup').selectOption('sesiones');
@@ -353,5 +377,26 @@ test('permisos: una administrativa ve las atenciones sin editarlas, hace el ingr
   expect(xlsx.suggestedFilename()).toMatch(/^registro_accesos_.*\.xlsx$/);
   // Ana no ve el registro.
   await expect(B.locator('#auditCard')).toBeHidden();
-  await Promise.all([ca.close(), cb.close()]);
+
+  // M-09: crear cuenta visitante con fecha de vencimiento vencida -> etiqueta «Cuenta vencida» y bloqueo de ingreso.
+  await ajustes(A, 'Administración');
+  await A.locator('#usersAdd').click();
+  await A.locator('#dlg_rut').fill('19.999.999-0');
+  await A.locator('#dlg_nombres').fill('Dr. Ronda Vencida');
+  await A.locator('#dlg_expira').fill('2020-01-01');
+  await A.locator('#dlgOk').click();
+  await expect(A.locator('#msgDlg')).toBeVisible({ timeout: 20_000 });
+  await expect(A.locator('#msgTitle')).toHaveText('Cuenta creada', { timeout: 20_000 });
+  const expiredTemp = await A.locator('#msgCopy').inputValue();
+  await A.locator('#msgOk').click();
+  await expect(A.locator('#usersList')).toContainText('Dr. Ronda Vencida');
+  await expect(A.locator('#usersList')).toContainText('Cuenta vencida');
+
+  const cc = await browser.newContext();
+  const C = await cc.newPage();
+  await C.goto('/');
+  await login(C, '19.999.999-0', expiredTemp);
+  await expect(C.locator('#loginErr')).toContainText('venció', { timeout: 20_000 });
+
+  await Promise.all([ca.close(), cb.close(), cc.close()]);
 });

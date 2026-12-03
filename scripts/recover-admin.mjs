@@ -8,7 +8,7 @@
  *   NETLIFY_SITE_ID=… NETLIFY_AUTH_TOKEN=… node scripts/recover-admin.mjs 17.752.753-K "Nombre Apellido"
  *
  * La cuenta de ese RUT (o una nueva, si se indica el nombre) queda como
- * administradora activa con la clave inicial (RUT sin dígito verificador); al
+ * administradora activa con una clave temporal aleatoria (vence en 12 h); al
  * entrar pide crear una clave nueva. La contraseña del equipo se pide por
  * teclado (no queda en el historial de la terminal) y nunca sale del PC.
  */
@@ -17,7 +17,7 @@ import { createInterface } from 'node:readline/promises';
 import { deriveTeamKeys, tokenHash, importEncKey, passphraseProblem } from '../src/sync/crypto.js';
 import { createAccounts } from '../src/sync/accounts.js';
 import { credentialsFor, decryptProfile, encryptProfile } from '../src/sync/accountCrypto.js';
-import { accountRut, initialPassword } from '../src/core/accounts.js';
+import { accountRut, generateTempPassword, INITIAL_PASSWORD_HOURS } from '../src/core/accounts.js';
 
 const siteID = process.env.NETLIFY_SITE_ID;
 const token = process.env.NETLIFY_AUTH_TOKEN;
@@ -62,12 +62,19 @@ if (!ok) {
   process.exit(1);
 }
 
-const accounts = createAccounts({ store, secret: tokenHash(keys.token) });
+const teamSecret = tokenHash(keys.token);
+const accounts = createAccounts({
+  store,
+  secret: (process.env.ACCOUNTS_SERVER_SECRET || '').trim().toLowerCase() || teamSecret,
+  teamSecret,
+  totpSecret: (process.env.TOTP_ENC_KEY || '').trim().toLowerCase(),
+});
+const tempPassword = generateTempPassword();
 const r = await accounts.recoverAdmin({
   rut,
-  credentials: (uid, complemento) => credentialsFor({ password: initialPassword(rut), teamKeyB64: keys.encKey, uid, complemento }),
+  credentials: (uid, complemento) => credentialsFor({ password: tempPassword, teamKeyB64: keys.encKey, uid, complemento }),
   perfil: nombre ? (uid) => encryptProfile(teamKey, uid, { nombre, rut, rol: 'medico' }) : undefined,
 });
 console.log(
-  `${r.creada ? 'Cuenta creada' : 'Cuenta recuperada'}: ${rut} es administrador/a (2FA restablecido). Entra con la clave inicial ${initialPassword(rut)}, crea tu clave y activa Google Authenticator (vence en 24 h).`,
+  `${r.creada ? 'Cuenta creada' : 'Cuenta recuperada'}: ${rut} es administrador/a (2FA restablecido). Entra con la clave temporal ${tempPassword}, crea tu clave personal y activa Google Authenticator (vence en ${INITIAL_PASSWORD_HOURS} h).`,
 );

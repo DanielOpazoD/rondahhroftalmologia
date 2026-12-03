@@ -61,4 +61,5 @@ export function initErrorLog(ctx) {
     render();
   });
   render();
+  return render;
 }

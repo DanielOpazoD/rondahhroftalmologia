@@ -4,6 +4,7 @@
  */
 import { todayIso, fileSafe } from '../core/format.js';
 import {
+  statsAggregateWorkbook,
   statsWorkbook,
   anonymizeRecords,
   anonymizedJson,
@@ -11,7 +12,9 @@ import {
   buildAttentionPdf,
   pdfFileName,
 } from '../specialties/activa/index.js';
-import { ANON_DEFAULTS, ANON_OPTIONS, correspondenciaSheets, findLeaks, secretFingerprint } from '../core/pseudonym.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
+import { ANON_DEFAULTS, ANON_OPTIONS, correspondenciaSheets, findLeaks, checkKAnonymity, secretFingerprint } from '../core/pseudonym.js';
+import { isPatientBlocked } from '../core/arsop.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { createZip } from '../lib/zip.js';
 import { $, download, toast, nextFrame } from './dom.js';
@@ -51,17 +54,21 @@ export function initExportView(ctx) {
   $('#repDownload').addEventListener('click', async (/** @type {MouseEvent} */ e) => {
     const button = /** @type {HTMLButtonElement} */ (e.currentTarget);
     const n = ctx.filtered().length;
-    const choice = await openMenu(
-      button,
-      [
-        { value: 'xlsx', label: 'Estadística (Excel)', hint: 'Resumen, atenciones, prestaciones, por día, edad y sexo' },
-        { value: 'pdfs', label: 'PDF de cada atención', hint: `${n} ${n === 1 ? 'hoja' : 'hojas'} en un ZIP`, disabled: !n },
-        { value: 'anXlsx', label: 'Datos seudonimizados (Excel)', hint: 'Sin nombre, RUT ni teléfono' },
-        { value: 'anJson', label: 'Datos seudonimizados (JSON)' },
-      ],
-      { label: 'Descargar' },
-    );
+    const isAdmin = can(ctx.accounts?.user, PERMISSIONS.AJUSTES);
+    const items = [
+      { value: 'xlsx', label: 'Estadística agregada (Excel)', hint: 'Solo indicadores anónimos (sin nombres ni RUT)' },
+      ...(isAdmin
+        ? [
+            { value: 'nominal', label: 'Nómina nominal (Excel confidencial)', hint: 'Incluye nombres, RUT y detalle clínico' },
+            { value: 'pdfs', label: 'PDF de cada atención', hint: `${n} ${n === 1 ? 'hoja' : 'hojas'} en un ZIP`, disabled: !n },
+          ]
+        : []),
+      { value: 'anXlsx', label: 'Datos seudonimizados (Excel)', hint: 'Sin nombre, RUT ni teléfono' },
+      { value: 'anJson', label: 'Datos seudonimizados (JSON)' },
+    ];
+    const choice = await openMenu(button, items, { label: 'Descargar' });
     if (choice === 'xlsx') exportStatsXlsx(ctx, button);
+    if (choice === 'nominal') void exportNominalXlsx(ctx, button);
     if (choice === 'pdfs') void exportPdfZip(ctx, button);
     if (choice === 'anXlsx') exportAnon(ctx, 'xlsx', button);
     if (choice === 'anJson') exportAnon(ctx, 'json', button);
@@ -95,7 +102,7 @@ function requireData(ctx) {
 }
 
 /**
- * Excel de estadística (también lo usa la pestaña Estadística).
+ * Excel de estadística agregada (sin datos nominales de pacientes).
  * @param {AppContext} ctx
  * @param {HTMLButtonElement} button
  */
@@ -103,13 +110,44 @@ function exportStatsXlsx(ctx, button) {
   const list = requireData(ctx);
   if (!list) return;
   return withBusy(button, async () => {
-    const bytes = buildXlsx(statsWorkbook(list, ctx.procs, ctx.filter), {
-      title: 'Estadística oftalmología',
+    const bytes = buildXlsx(statsAggregateWorkbook(list, ctx.procs, ctx.filter), {
+      title: 'Estadística agregada oftalmología',
       creator: 'Hospital Hanga Roa',
     });
     download(bytes, `estadistica_oftalmo_${suffix(ctx)}.xlsx`, XLSX_MIME);
     ctx.accounts?.event('exportar.excel', undefined, { n: list.length });
-    toast('Excel descargado');
+    toast('Excel agregado descargado');
+  });
+}
+
+/**
+ * Nómina nominal confidencial (solo administradores, con confirmación explícita).
+ * @param {AppContext} ctx
+ * @param {HTMLButtonElement} button
+ */
+async function exportNominalXlsx(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar la nómina nominal.');
+    return;
+  }
+  const list = requireData(ctx);
+  if (!list) return;
+  const ok = await uiConfirm({
+    title: 'Nómina nominal (confidencial)',
+    message:
+      'Incluye nombres, RUT, teléfonos y detalle clínico de todos los pacientes del filtro. Úsala solo para conciliación institucional o respaldo autorizado y guárdala en un lugar seguro.',
+    tone: 'warn',
+    okLabel: 'Descargar nómina',
+  });
+  if (!ok) return;
+  return withBusy(button, async () => {
+    const bytes = buildXlsx(statsWorkbook(list, ctx.procs, ctx.filter), {
+      title: 'CONFIDENCIAL - Nómina oftalmología',
+      creator: 'Hospital Hanga Roa',
+    });
+    download(bytes, `CONFIDENCIAL_nomina_oftalmo_${suffix(ctx)}.xlsx`, XLSX_MIME);
+    ctx.accounts?.event('exportar.nominal', undefined, { n: list.length });
+    toast('Nómina nominal descargada');
   });
 }
 
@@ -118,6 +156,10 @@ function exportStatsXlsx(ctx, button) {
  * @param {HTMLButtonElement} button
  */
 async function exportPdfZip(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar PDF masivos.');
+    return;
+  }
   const list = requireData(ctx);
   if (!list) return;
   const prog = $('#expPdfProg');
@@ -153,13 +195,48 @@ function anonOptions() {
 }
 
 /**
- * Seudonimiza y verifica fugas. Muestra el resultado de la verificación.
+ * Excluye atenciones de pacientes con bloqueo temporal de tratamiento ARSOP (M-11)
+ * para exportaciones de análisis/seudonimizadas.
+ * @param {AppContext} ctx
+ * @param {Atencion[]} list
+ */
+function excludeBlockedPatients(ctx, list) {
+  const blockedIds = new Set(
+    ctx.store
+      .loadPatients()
+      .filter(isPatientBlocked)
+      .map((p) => p.id),
+  );
+  if (!blockedIds.size) return { usable: list, excluded: 0 };
+  const usable = list.filter((r) => !r.pacienteId || !blockedIds.has(r.pacienteId));
+  return { usable, excluded: list.length - usable.length };
+}
+
+/** Muestra advertencia de k-anonimato (k < 5, M-13) si hay grupos pequeños en la salida seudonimizada. @param {ReturnType<typeof checkKAnonymity>} kCheck @param {number} excluded */
+function renderKAnonBanner(kCheck, excluded) {
+  const kBox = $('#anKAnon');
+  const notes = [];
+  if (excluded) notes.push(`Se excluyeron ${excluded} atención(es) de pacientes con bloqueo temporal ARSOP.`);
+  if (kCheck.riesgo) {
+    const sample = kCheck.ejemplos.map((e) => `${e.grupo} (k=${e.k})`).join(', ');
+    notes.push(
+      `Aviso de k-anonimato (k < ${kCheck.minK}): ${kCheck.pacientesEnRiesgo} de ${kCheck.totalPacientes} paciente(s) quedan en ${kCheck.clasesRiesgo} grupo(s) edad×sexo pequeños (mínimo k=${kCheck.kMinimo}: ${sample}). En una población pequeña como Rapa Nui esto aumenta el riesgo de reidentificación; usa rangos de 5 años, mes/año y excluye textos libres.`,
+    );
+  }
+  kBox.hidden = !notes.length;
+  kBox.textContent = notes.join(' ');
+}
+
+/**
+ * Seudonimiza y verifica fugas y k-anonimato. Muestra el resultado de la verificación.
  * @param {AppContext} ctx
  * @param {Atencion[]} list
  */
 function runAnon(ctx, list) {
-  const result = anonymizeRecords(list, ctx.procs, { ...anonOptions(), secret: secret(ctx) });
-  const leaks = findLeaks(JSON.stringify(result.registros), list);
+  const { usable, excluded } = excludeBlockedPatients(ctx, list);
+  const result = anonymizeRecords(usable, ctx.procs, { ...anonOptions(), secret: secret(ctx) });
+  const leaks = findLeaks(JSON.stringify(result.registros), usable);
+  const kCheck = checkKAnonymity(result.registros);
   const box = $('#anCheck');
   box.hidden = false;
   if (leaks.length) {
@@ -175,6 +252,7 @@ function runAnon(ctx, list) {
     box.className = 'banner ok';
     box.textContent = `Verificación automática: no se encontraron nombres, RUT ni teléfonos de los ${result.correspondencia.length} pacientes en la salida.`;
   }
+  renderKAnonBanner(kCheck, excluded);
   renderExportView(ctx);
   return { result, leaks };
 }
@@ -227,6 +305,10 @@ function exportAnon(ctx, format, button) {
  * @param {HTMLButtonElement} button
  */
 async function exportKeyTable(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar la tabla de correspondencia.');
+    return;
+  }
   const list = requireData(ctx);
   if (!list) return;
   if (

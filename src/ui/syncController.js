@@ -8,6 +8,7 @@
  */
 import { syncMerge, syncFingerprint } from '../core/merge.js';
 import { clock } from '../core/clock.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
 import { ESPECIALIDAD } from '../config/catalogs.js';
 import { cryptoAvailable, deriveTeamKeys, tokenHash, importEncKey, passphraseProblem, DecryptError } from '../sync/crypto.js';
 import { createSyncApi, syncOnce, SyncHttpError, createSyncCache } from '../sync/client.js';
@@ -161,7 +162,7 @@ export function createSyncController(ctx, { onChange = () => {}, notify = () => 
    * @param {string} token
    */
   async function syncAttachments(key, token) {
-    if (!store.supportsAttachments()) return;
+    if (!store.supportsAttachments() || !can(ctx.accounts?.user, PERMISSIONS.VER_CLINICO)) return;
     const metas = store.loadAttachments();
     const purges = store.loadAttachmentPurges();
     const uploaded = store.loadAttachmentsUploaded();
@@ -435,6 +436,28 @@ export function createSyncController(ctx, { onChange = () => {}, notify = () => 
     onChange();
   }
 
+  /**
+   * Tras rotar la llave de cifrado `K` (M-12): limpia los bloques cifrados con la
+   * llave anterior en el servidor y vuelve a subir todos los datos locales cifrados con `K_new`.
+   */
+  async function reencryptCloud() {
+    const token = await authToken();
+    const fresh = store.loadSyncConfig();
+    if (!token || !fresh?.encKey) throw new Error('Necesitas conexión y una llave activa para re-cifrar la nube.');
+    st.config = fresh;
+    st.key = null;
+    resetCaches();
+    // Limpia marcas de adjuntos subidos para re-cifrarlos con la llave nueva.
+    store.saveAttachmentsUploaded(new Set());
+    for (const esp of [PATIENTS_SPACE, ESPECIALIDAD.id, `${ESPECIALIDAD.id}-adjuntos`]) {
+      await createSyncApi({ token, esp })
+        .clearSpace()
+        .catch(() => null);
+    }
+    const res = await syncNow();
+    if (res && 'error' in res) throw new Error(res.error);
+  }
+
   /** Al arrancar: pregunta al servidor y sincroniza al volver la conexión o la pestaña. */
   function init() {
     void probeServer();
@@ -447,6 +470,7 @@ export function createSyncController(ctx, { onChange = () => {}, notify = () => 
     start,
     schedule,
     syncNow,
+    reencryptCloud,
     activate,
     deactivate,
     get enabled() {

@@ -6,13 +6,14 @@
  * la cola del registro de accesos (con ID opaco para `ficha.ver`).
  */
 import { nameParts } from '../core/names.js';
-import { accountRut, initialPassword, newUserId, passwordProblem } from '../core/accounts.js';
+import { accountRut, generateTempPassword, newUserId, passwordProblem } from '../core/accounts.js';
 import { sha256, toHex } from '../lib/sha256.js';
 import { verifyTotp, otpauthUri } from '../lib/totp.js';
 import { importEncKey, DecryptError, isObject } from './crypto.js';
 import { SyncHttpError, serverId } from './client.js';
 import {
   deriveAccountSecrets,
+  wrapTeamKey,
   unwrapTeamKey,
   decryptProfile,
   encryptProfile,
@@ -22,9 +23,10 @@ import {
   decryptLocalAccountData,
   ACCOUNT_ITERATIONS,
 } from './accountCrypto.js';
+import { PRIVACY_NOTICE_VERSION } from '../core/privacy.js';
 
 /**
- * @typedef {import('./accountCrypto.js').PerfilCuenta & {id: string, rol: string, admin: boolean, offline: boolean, respaldosRestantes?: number}} CuentaActiva
+ * @typedef {import('./accountCrypto.js').PerfilCuenta & {id: string, rol: string, admin: boolean, offline: boolean, respaldosRestantes?: number, confidencialidadVersion?: string | null}} CuentaActiva
  * @typedef {{v: 2, uid: string, rutHash: string, sal: string, iter: number, datos: {iv: string, ct: string}}} CuentaLocalV2
  * @typedef {import('./accountCrypto.js').PerfilCuenta & {v?: 1, uid: string, sal: string, iter: number, localHash: string, rol: string, admin: boolean}} CuentaLocalV1
  * @typedef {CuentaLocalV2 | CuentaLocalV1} CuentaLocal
@@ -37,6 +39,7 @@ import {
  *   unlockOnline: (o: {teamKeyB64: string, uid: string, local: string}) => Promise<void>,
  *   unlockOffline: (o: {uid: string, local: string}) => Promise<'ok' | 'wrong' | 'missing'>,
  *   rewrap: (o: {uid: string, local: string}) => Promise<void>,
+ *   rewrapTeamKey?: (o: {teamKeyB64: string, keepUid?: string}) => Promise<void>,
  *   forget: (o: {uid?: string, keep?: string[]}) => void,
  * }} LlavePc
  * @typedef {Awaited<ReturnType<typeof deriveAccountSecrets>>} SecretosDerivados
@@ -104,7 +107,7 @@ export function createAccountSession({
     pending2fa: null,
     /** Paso 2 sin conexión pendiente. @type {{uid: string, local: string, acceso: string, data: import('./accountCrypto.js').DatosCuentaLocal} | null} */
     pendingOffline: null,
-    /** Sesión abierta pero aún falta cambiar clave y/o activar 2FA antes de desbloquear el PC. @type {{rut: string, sal: string, iter: number, local: string, teamKey: string, totpSecreto?: string, debeConfigurar2fa: boolean} | null} */
+    /** Sesión abierta pero aún falta cambiar clave y/o activar 2FA antes de desbloquear el PC. @type {{rut: string, sal: string, iter: number, local: string, teamKey: string, totpSecreto?: string, debeConfigurar2fa: boolean, currentPassword?: string} | null} */
     pendingSetup: null,
     /** Clave `local` transitoria mientras se reconfigura 2FA desde Ajustes. @type {string | null} */
     reconfigLocal: null,
@@ -166,6 +169,7 @@ export function createAccountSession({
               rol: st.user.rol,
               admin: st.user.admin,
               ...(st.user.respaldosRestantes !== undefined ? { respaldosRestantes: st.user.respaldosRestantes } : {}),
+              ...(st.user.confidencialidadVersion ? { confidencialidadVersion: st.user.confidencialidadVersion } : {}),
             },
           },
     );
@@ -229,12 +233,34 @@ export function createAccountSession({
         rol: u.rol,
         admin: u.admin,
         ...(totpSecreto ? { totpSecreto } : {}),
+        ...(u.confidencialidadVersion ? { confidencialidadVersion: u.confidencialidadVersion } : {}),
       },
     });
     vault?.forget({ keep: Object.keys(locals()) });
     st.pendingSetup = null;
     st.promptedReconnect = false;
     complete();
+  }
+
+  /**
+   * Migra transparentemente una cuenta antigua (`iter < iterations`, p. ej. 310k -> 600k OWASP, M-12)
+   * durante un ingreso en línea exitoso sin pedir nueva clave. Si falla la red, continúa sin bloquear.
+   * @param {{token: string, uid: string, complemento: string, teamKey: string, password: string, accesoActual: string}} o
+   */
+  async function tryUpgradeIterations({ token: tok, uid, complemento, teamKey, password, accesoActual }) {
+    try {
+      const c = await credentialsFor({ password, teamKeyB64: teamKey, uid, complemento, iterations });
+      await api.migrarClave(tok, {
+        sal: c.sal,
+        iter: c.iter,
+        acceso: c.acceso,
+        envuelta: c.envuelta,
+        accesoActual,
+      });
+      return c;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -260,18 +286,47 @@ export function createAccountSession({
       rol: u.rol,
       admin: u.admin === true,
       offline: false,
+      confidencialidadVersion: u.confidencialidadVersion || null,
       ...(u.respaldosRestantes !== undefined ? { respaldosRestantes: u.respaldosRestantes } : {}),
     };
     const need2fa = u.debeConfigurar2fa === true;
     const weak = !u.debeCambiar && Boolean(passwordProblem(password));
     if (u.debeCambiar || weak || need2fa) {
       st.weakPassword = weak;
-      st.pendingSetup = { rut, sal, iter, local: sec.local, teamKey, totpSecreto: u.totpSecreto, debeConfigurar2fa: need2fa };
+      st.pendingSetup = {
+        rut,
+        sal,
+        iter,
+        local: sec.local,
+        teamKey,
+        totpSecreto: u.totpSecreto,
+        debeConfigurar2fa: need2fa,
+        currentPassword: password,
+      };
       if (u.debeCambiar) return { status: 'change', nombre: perfil.nombre };
       if (weak) return { status: 'change', nombre: perfil.nombre, weak: true };
       return { status: 'setup_2fa', nombre: perfil.nombre };
     }
-    await finalizeOnline({ teamKey, sal, iter, local: sec.local, totpSecreto: u.totpSecreto });
+    let finalSal = sal;
+    let finalIter = iter;
+    let finalLocal = sec.local;
+    if (iter < iterations && password) {
+      const upgraded = await tryUpgradeIterations({
+        token: r.token,
+        uid: u.id,
+        complemento: u.complemento,
+        teamKey,
+        password,
+        accesoActual: sec.acceso,
+      });
+      if (upgraded) {
+        st.acceso = upgraded.acceso;
+        finalSal = upgraded.sal;
+        finalIter = upgraded.iter;
+        finalLocal = upgraded.local;
+      }
+    }
+    await finalizeOnline({ teamKey, sal: finalSal, iter: finalIter, local: finalLocal, totpSecreto: u.totpSecreto });
     return { status: 'ok', nombre: perfil.nombre, respaldosRestantes: u.respaldosRestantes };
   }
 
@@ -298,7 +353,8 @@ export function createAccountSession({
     }
     const sec = await deriveAccountSecrets(password, s.sal, s.iter);
     const r = await api.entrar(canRut, sec.acceso).catch((e) => {
-      const known = e instanceof SyncHttpError && e.code === 'cuenta_desactivada' && localByRut(canRut);
+      const revoked = e instanceof SyncHttpError && (e.code === 'cuenta_desactivada' || e.code === 'cuenta_expirada');
+      const known = revoked && localByRut(canRut);
       if (known) removeLocal(known.uid);
       throw e;
     });
@@ -322,7 +378,7 @@ export function createAccountSession({
     if (!p) throw new Error('Vuelve a ingresar tu RUT y clave.');
     const r = await api.verificar2fa(p.desafio, codigo).catch((e) => {
       const code = rejectionCode(e);
-      if (code === 'cuenta_desactivada') {
+      if (code === 'cuenta_desactivada' || code === 'cuenta_expirada') {
         const known = localByRut(p.rut);
         if (known) removeLocal(known.uid);
       }
@@ -423,6 +479,7 @@ export function createAccountSession({
       rol: p.data.rol,
       admin: p.data.admin === true,
       offline: true,
+      confidencialidadVersion: p.data.confidencialidadVersion || null,
     };
     st.acceso = p.acceso;
     st.token = null;
@@ -552,6 +609,8 @@ export function createAccountSession({
    */
   async function changePassword(password, accesoActual, totpSecreto) {
     const { user, token: tok, complemento, teamKey, currentAccess } = changeContext(accesoActual);
+    const problem = passwordProblem(password, { rut: user.rut, current: st.pendingSetup?.currentPassword });
+    if (problem) throw new Error(problem);
     const c = await credentialsFor({ password, teamKeyB64: teamKey, uid: user.id, complemento, iterations });
     const body = {
       sal: c.sal,
@@ -605,6 +664,8 @@ export function createAccountSession({
       rol: String(u.rol || ''),
       admin: u.admin === true,
       offline: false,
+      confidencialidadVersion:
+        'confidencialidadVersion' in u && typeof u.confidencialidadVersion === 'string' ? u.confidencialidadVersion : null,
       ...backups,
     };
   }
@@ -624,10 +685,12 @@ export function createAccountSession({
     return true;
   }
 
-  /** Sale: cierra la sesión en el servidor (o la registra si fue sin conexión). @param {'salir' | 'inactividad' | 'cierre'} [motivo] */
+  /** Sale: envía eventos pendientes y cierra la sesión en el servidor (o la registra si fue sin conexión). @param {'salir' | 'inactividad' | 'cierre' | 'bloqueo'} [motivo] */
   async function logout(motivo = 'salir') {
-    if (st.token) await api.salir(st.token, motivo).catch(() => {});
-    else if (st.user) event('sesion.fin_local');
+    if (st.token) {
+      await flushEvents().catch(() => {});
+      await api.salir(st.token, motivo).catch(() => {});
+    } else if (st.user) event('sesion.fin_local');
     clear();
   }
 
@@ -711,10 +774,14 @@ export function createAccountSession({
    * @param {string} code
    */
   function handleAuthError(code) {
-    if (code === 'cuenta_desactivada') {
+    if (code === 'cuenta_desactivada' || code === 'cuenta_expirada') {
       if (st.user) removeLocal(st.user.id);
       clear();
-      hooks.needLogin?.('Tu cuenta está desactivada. Habla con un administrador.');
+      hooks.needLogin?.(
+        code === 'cuenta_expirada'
+          ? 'Tu cuenta de ronda venció. Pide a un administrador que la renueve.'
+          : 'Tu cuenta está desactivada. Habla con un administrador.',
+      );
       return;
     }
     if (Object.hasOwn(DIRECT_AUTH_MSG, code)) return hooks.needLogin?.(DIRECT_AUTH_MSG[code]);
@@ -750,8 +817,9 @@ export function createAccountSession({
 
   /**
    * Agrega un evento al registro de accesos (se envía con `flushEvents`).
-   * Para `ficha.ver`, convierte el id local `p_...` (SHA-256 sin clave del RUT)
-   * al id opaco `h_...` (HMAC con la clave del equipo), evitando fugas de RUT en `_auditoria`.
+   * Para cualquier evento cuyo objeto sea una ficha (`p_...`, SHA-256 sin clave
+   * del RUT), lo convierte al id opaco `h_...` (HMAC con la clave del equipo),
+   * evitando fugas de RUT en `_auditoria`.
    * @param {string} ev
    * @param {string} [obj]
    * @param {{n?: number}} [extra]
@@ -759,7 +827,7 @@ export function createAccountSession({
   function event(ev, obj, extra = {}) {
     if (!st.on || !st.user) return;
     let target = obj;
-    if (ev === 'ficha.ver' && target && target.startsWith('p_')) {
+    if (target && target.startsWith('p_')) {
       const encKey = store.loadSyncConfig()?.encKey;
       if (encKey) target = serverId(encKey, target);
     }
@@ -791,7 +859,8 @@ export function createAccountSession({
     if (!cfg?.token || cfg.mode === 'cuenta') throw new Error('Primero activa la sincronización con la contraseña del equipo.');
     const uid = newUserId();
     const { complemento } = await api.preparar(cfg.token, uid);
-    const c = await credentialsFor({ password: initialPassword(p.rut), teamKeyB64: cfg.encKey, uid, complemento, iterations });
+    const tempPassword = generateTempPassword();
+    const c = await credentialsFor({ password: tempPassword, teamKeyB64: cfg.encKey, uid, complemento, iterations });
     const perfil = await encryptProfile(await importEncKey(cfg.encKey), uid, {
       nombre: p.nombre,
       ...nameParts(p),
@@ -809,12 +878,76 @@ export function createAccountSession({
       envuelta: c.envuelta,
     });
     markOn();
+    return { tempPassword };
   }
 
   /** Cancela un desafío 2FA en curso (botón «Volver»). */
   function cancelPending2fa() {
     st.pending2fa = null;
     st.pendingOffline = null;
+  }
+
+  /**
+   * Registra aceptación del compromiso de confidencialidad y deber de reserva (M-10).
+   * @param {string} [version]
+   */
+  async function acceptConfidentiality(version = PRIVACY_NOTICE_VERSION) {
+    if (!st.user) throw new Error('No hay sesión activa.');
+    const t = await requireToken();
+    const res = await api.confidencialidad(t, version);
+    st.user = { ...st.user, confidencialidadVersion: res.version };
+    saveSession();
+    hooks.changed?.();
+    return res;
+  }
+
+  /**
+   * Rotación asistida de la llave de cifrado del equipo `K` (M-12):
+   *  - Re-envuelve `K_new` para el administrador actual (con su misma clave).
+   *  - Re-cifra los perfiles de las cuentas activas bajo `K_new` y genera nuevas
+   *    claves temporales de un solo uso para el resto de cuentas activas.
+   *  - Cierra las sesiones de las demás cuentas y actualiza la bóveda local del PC.
+   * @param {{currentPassword: string, newTeamKeyB64: string, activeUsers: {id: string, nombre: string, rut: string, rol: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}[]}} o
+   */
+  async function rotateTeamKey({ currentPassword, newTeamKeyB64, activeUsers }) {
+    const me = st.user;
+    if (!me?.admin) throw new Error('Solo un administrador puede rotar la llave del equipo.');
+    if (!currentPassword) throw new Error('Escribe tu clave actual para autorizar la rotación.');
+    const tok = await requireToken();
+    const s = await api.sal(me.rut);
+    const cur = await deriveAccountSecrets(currentPassword, s.sal, s.iter);
+    const { complemento: myComp } = await api.preparar(tok, me.id, true);
+    const newKey = await importEncKey(newTeamKeyB64);
+    const adminEnvuelta = await wrapTeamKey(newTeamKeyB64, { envoltura: cur.envoltura, complemento: myComp, uid: me.id });
+    const adminPerfil = await encryptProfile(newKey, me.id, {
+      nombre: me.nombre,
+      ...nameParts(me),
+      rut: me.rut,
+      rol: me.rol,
+    });
+    const cuentas = [];
+    /** @type {{id: string, nombre: string, rut: string, tempPassword: string}[]} */
+    const issued = [];
+    for (const u of activeUsers) {
+      if (u.id === me.id) continue;
+      const { complemento } = await api.preparar(tok, u.id, true);
+      const tempPassword = generateTempPassword();
+      const c = await credentialsFor({ password: tempPassword, teamKeyB64: newTeamKeyB64, uid: u.id, complemento, iterations });
+      const perfil = await encryptProfile(newKey, u.id, {
+        nombre: u.nombre,
+        ...nameParts(u),
+        rut: u.rut,
+        rol: u.rol,
+      });
+      cuentas.push({ id: u.id, perfil, sal: c.sal, iter: c.iter, acceso: c.acceso, envuelta: c.envuelta });
+      issued.push({ id: u.id, nombre: u.nombre, rut: u.rut, tempPassword });
+    }
+    const res = await api.rotarEquipo(tok, { accesoActual: cur.acceso, adminEnvuelta, adminPerfil, cuentas });
+    keepTeamKey(newTeamKeyB64);
+    await vault?.rewrapTeamKey?.({ teamKeyB64: newTeamKeyB64, keepUid: me.id });
+    const myLocal = locals()[me.id];
+    if (myLocal) persist(() => store.saveLocalAccounts({ [me.id]: myLocal }));
+    return { actualizadas: res.actualizadas, issued };
   }
 
   return {
@@ -826,6 +959,8 @@ export function createAccountSession({
     regenerateBackupCodes,
     changePassword,
     changeMyPassword,
+    acceptConfidentiality,
+    rotateTeamKey,
     restore,
     logout,
     token,

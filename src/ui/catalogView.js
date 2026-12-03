@@ -81,6 +81,7 @@ function setMedico(ctx, m) {
   if (m === undefined) return renderCatalogSelects(ctx);
   ctx.rec.f.medico_nombre = m?.nombre || '';
   ctx.rec.f.medico_rut = m?.rut || '';
+  ctx.rec.f.medico_especialidad = m?.especialidad || '';
   for (const k of NAME_PARTS) delete ctx.rec.f['medico_' + k];
   Object.assign(ctx.rec.f, Object.fromEntries(Object.entries(nameParts(m || {})).map(([k, v]) => ['medico_' + k, v])));
   ctx.changed();
@@ -104,13 +105,14 @@ export function editProfile(ctx, m = null, done) {
       ...profileNameFields(m || {}),
       { id: 'rol', label: 'Rol', value: m?.rol || 'medico', options: ROLES.map((r) => ({ value: r.key, label: r.label })) },
       { id: 'rut', label: 'RUT', value: m?.rut, placeholder: '12.345.678-9' },
+      { id: 'especialidad', label: 'Especialidad / título (opcional)', value: m?.especialidad, placeholder: 'Ej. Oftalmología' },
     ],
     onSave: (values) => {
-      const { rut, rol } = values;
+      const { rut, rol, especialidad } = values;
       const parts = profileNameValues(values, m || {});
       if (!personName(parts)) return 'Escribe los nombres y apellidos';
       if (rut && !isValidRut(rut)) return 'RUT con dígito verificador inválido';
-      const item = makeMedico({ ...m, ...parts, rut, rol, updated: clock.tick() });
+      const item = makeMedico({ ...m, ...parts, rut, especialidad, rol, updated: clock.tick() });
       if (!item) return 'Escribe los nombres y apellidos';
       result = ctx.saveCatalog('medico', item);
       return null;
@@ -188,7 +190,7 @@ export function renderCatalogSettings(ctx) {
   setHtml(
     $('#medList'),
     ctx.medicos.length
-      ? html`${ctx.medicos.map((m) => row(m, [rolLabel(m.rol), m.rut].filter(Boolean).join(' · ')))}`
+      ? html`${ctx.medicos.map((m) => row(m, [rolLabel(m.rol), m.rut, m.especialidad].filter(Boolean).join(' · ')))}`
       : html`<p class="hint">Aún no hay perfiles.</p>`,
   );
   setHtml(

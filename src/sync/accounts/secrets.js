@@ -41,29 +41,69 @@ function decodePayload(s) {
 }
 
 /**
- * @param {string | undefined} secret SYNC_TOKEN_SHA256 (hex). Sin él, `ready` es false
- *   y las cuentas no están disponibles (el router responde 503 antes de usar lo demás).
+ * Importa una llave AES-GCM de 256 bits derivada por HMAC-SHA256 de `source` con `label`.
+ * @param {string} source @param {string} label
  */
-export function createSecrets(secret) {
-  const ready = typeof secret === 'string' && HEX64.test(secret);
-  const key = ready ? secret : '';
+const deriveAesKey = (source, label) =>
+  globalThis.crypto.subtle.importKey('raw', /** @type {BufferSource} */ (hmacSha256(source, label)), { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
+
+/** Secreto hex de 64 caracteres, o '' si no es válido. @param {unknown} v */
+const cleanHexSecret = (v) => (typeof v === 'string' && HEX64.test(v) ? v : '');
+
+/**
+ * Normaliza secretos de servidor: acepta un string (legado: `SYNC_TOKEN_SHA256`) o
+ * secretos separados (M-12): `secret` (`ACCOUNTS_SERVER_SECRET`), `teamSecret`
+ * (`SYNC_TOKEN_SHA256`, solo para activar cuentas) y `totpSecret` (`TOTP_ENC_KEY`).
+ * @param {string | undefined | {secret?: string, teamSecret?: string, totpSecret?: string}} input
+ */
+function resolveSecretConfig(input) {
+  if (typeof input === 'string' || input === undefined) {
+    const s = cleanHexSecret(input);
+    return { key: s, team: s, totp: s, fallbackTotp: '', separated: false, totpSeparated: false };
+  }
+  const team = cleanHexSecret(input.teamSecret);
+  const dedicated = cleanHexSecret(input.secret);
+  const key = dedicated || team;
+  const dedicatedTotp = cleanHexSecret(input.totpSecret);
+  const totp = dedicatedTotp || key;
+  const fallbackTotp = dedicatedTotp && key && dedicatedTotp !== key ? key : '';
+  return {
+    key,
+    team: team || key,
+    totp,
+    fallbackTotp,
+    separated: Boolean(dedicated && dedicated !== team),
+    totpSeparated: Boolean(dedicatedTotp && dedicatedTotp !== key),
+  };
+}
+
+/**
+ * @param {string | undefined | {secret?: string, teamSecret?: string, totpSecret?: string}} input
+ *   Secreto principal (`ACCOUNTS_SERVER_SECRET` o `SYNC_TOKEN_SHA256`). Sin un valor hex válido,
+ *   `ready` es false y las cuentas no están disponibles (el router responde 503).
+ */
+export function createSecrets(input) {
+  const cfg = resolveSecretConfig(input);
+  const ready = Boolean(cfg.key);
+  const key = cfg.key;
   /** @type {(label: string, value: string) => string} */
   const mac = (label, value) => toHex(hmacSha256(key, `${label}:${value}`));
   /** Huella del RUT (índice de cuentas). @param {unknown} rut */
   const rutHashOf = (rut) => mac('rut', accountRut(rut)).slice(0, 40);
-  /** Llave AES-GCM del servidor para cifrar los secretos TOTP en el almacén (derivada de SYNC_TOKEN_SHA256). @type {Promise<CryptoKey> | null} */
+  /** Llave AES-GCM principal para secretos TOTP (usa TOTP_ENC_KEY si está configurada). @type {Promise<CryptoKey> | null} */
   let totpKeyPromise = null;
-  const totpKey = () =>
-    (totpKeyPromise ||= globalThis.crypto.subtle.importKey(
-      'raw',
-      /** @type {BufferSource} */ (hmacSha256(key, 'totp-cifrado-v1')),
-      { name: 'AES-GCM' },
-      false,
-      ['encrypt', 'decrypt'],
-    ));
+  const totpKey = () => (totpKeyPromise ||= deriveAesKey(cfg.totp, 'totp-cifrado-v1'));
+  /** Llave anterior (para descifrar secretos TOTP creados antes de separar TOTP_ENC_KEY). @type {Promise<CryptoKey> | null} */
+  let fallbackTotpKeyPromise = null;
+  const fallbackTotpKey = () => (cfg.fallbackTotp ? (fallbackTotpKeyPromise ||= deriveAesKey(cfg.fallbackTotp, 'totp-cifrado-v1')) : null);
 
   return {
     ready,
+    separated: cfg.separated,
+    totpSeparated: cfg.totpSeparated,
     rutHashOf,
     /** Verificador de la clave que se guarda en la cuenta. @param {string} acceso */
     verifierOf: (acceso) => mac('acceso', acceso),
@@ -81,9 +121,17 @@ export function createSecrets(secret) {
       return encryptPayload(await totpKey(), `totp-srv:${uid}`, 1, { s: secretB32 });
     },
 
-    /** Descifra el secreto TOTP guardado en el almacén. @param {string} uid @param {{iv: string, ct: string}} sealed */
+    /** Descifra el secreto TOTP guardado en el almacén (compatible con TOTP previos a separar TOTP_ENC_KEY). @param {string} uid @param {{iv: string, ct: string}} sealed */
     async decryptTotpSecret(uid, sealed) {
-      const out = await decryptPayload(await totpKey(), `totp-srv:${uid}`, 1, sealed);
+      /** @type {unknown} */
+      let out;
+      try {
+        out = await decryptPayload(await totpKey(), `totp-srv:${uid}`, 1, sealed);
+      } catch (e) {
+        const fb = fallbackTotpKey();
+        if (!fb) throw e;
+        out = await decryptPayload(await fb, `totp-srv:${uid}`, 1, sealed);
+      }
       if (!isObject(out) || typeof out.s !== 'string' || !out.s) throw new Error('Secreto TOTP dañado');
       return out.s;
     },
@@ -117,6 +165,6 @@ export function createSecrets(secret) {
     },
 
     /** ¿Es la contraseña del equipo? (activar y preparar el primer administrador) @param {string} tk token `Bearer` */
-    isTeamToken: (tk) => Boolean(tk) && !tk.startsWith('s1.') && safeEqual(toHex(sha256(tk)), secret),
+    isTeamToken: (tk) => Boolean(tk) && Boolean(cfg.team) && !tk.startsWith('s1.') && safeEqual(toHex(sha256(tk)), cfg.team),
   };
 }

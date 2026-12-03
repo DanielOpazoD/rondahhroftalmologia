@@ -15,9 +15,11 @@ import { accountRut, USER_ID_RE, SESSION_MS } from '../../core/accounts.js';
  * @typedef {{id: string, secreto: {iv: string, ct: string}, creado: number}} TotpPendiente
  * @typedef {{
  *   id: string, rutHash: string, rol: string, admin: boolean, estado: import('./validate.js').EstadoCuenta,
+ *   expiraEn?: number | null,
  *   debeCambiar: boolean, tempExpira: number | null, sal: string, iter: number, verificador: string,
  *   envuelta: {iv: string, ct: string}, perfil: {iv: string, ct: string},
  *   totp?: TotpCuenta | null, totpPendiente?: TotpPendiente | null,
+ *   confidencialidad?: {version: string, at: number} | null,
  *   fallos: number, bloqueadaHasta: number, creado: number, creadoPor: string | null,
  *   actualizado: number, ultimoIngreso: number | null, claveCambiada: number | null,
  * }} Cuenta
@@ -147,6 +149,37 @@ export function createAccountStore({ store, now, randId, rutHashOf }) {
         const s = /** @type {Sesion | null} */ (await read(b.key));
         if (s && s.uid === uid && !s.fin && s.exp > t) await store.setJSON(b.key, { ...s, fin: t, motivo });
       }
+    },
+
+    /** Cierra todas las sesiones activas de todas las cuentas excepto `keepSid` (rotación de K, M-12). @param {string} keepSid @param {string} motivo */
+    async closeAllSessionsExcept(keepSid, motivo) {
+      const t = now();
+      const days = [...new Set([dayOf(t), dayOf(t - SESSION_MS)])];
+      const lists = await Promise.all(days.map((day) => store.list({ prefix: K.sessionsOn(day) })));
+      for (const b of lists.flatMap((l) => l.blobs)) {
+        const sid = b.key.split('/').pop() || '';
+        if (sid === keepSid) continue;
+        const s = /** @type {Sesion | null} */ (await read(b.key));
+        if (s && !s.fin && s.exp > t) await store.setJSON(b.key, { ...s, fin: t, motivo });
+      }
+    },
+
+    /**
+     * Días UTC (AAAAMMDD) con eventos en `_auditoria/` dentro de `[desde, hasta]`.
+     * Permite consultar todo el historial de un paciente sin iterar días vacíos (M-11).
+     * @param {number} desde @param {number} hasta
+     */
+    async auditDaysInRange(desde, hasta) {
+      const minDay = desde > 0 ? dayOf(desde) : '00000000';
+      const maxDay = dayOf(hasta);
+      const { blobs } = await store.list({ prefix: '_auditoria/' });
+      /** @type {Set<string>} */
+      const days = new Set();
+      for (const b of blobs) {
+        const day = b.key.slice(11, 19);
+        if (/^\d{8}$/.test(day) && day >= minDay && day <= maxDay) days.add(day);
+      }
+      return [...days].sort();
     },
 
     /**

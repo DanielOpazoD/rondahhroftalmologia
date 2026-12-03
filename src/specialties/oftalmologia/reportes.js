@@ -304,7 +304,21 @@ export function edadSexoSheet(S) {
 }
 
 /**
- * Libro completo de estadística.
+ * Libro agregado (sin datos nominales de pacientes): indicadores por
+ * procedimiento, diagnóstico, día, edad y sexo.
+ * @param {Atencion[]} records
+ * @param {ProcDef[]} procs
+ * @param {RecordFilter} [filter]
+ * @returns {Hoja[]}
+ */
+export function statsAggregateWorkbook(records, procs, filter = {}, now = new Date()) {
+  const S = computeStats(records, procs);
+  const filterText = describeFilter(filter, fmtDate);
+  return [resumenSheet(S, filterText, now), porDiaSheet(S), edadSexoSheet(S)];
+}
+
+/**
+ * Libro completo de estadística (incluye hojas nominales Atenciones y Prestaciones).
  * @param {Atencion[]} records
  * @param {ProcDef[]} procs
  * @param {RecordFilter} [filter]

@@ -32,6 +32,7 @@ import { createAttempts, waitMs } from './attempts.js';
 import { mapLimit } from '../lib/async.js';
 import { BACKUP_STATUS_KEY } from './backup.js';
 import { isObject } from './crypto.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
 
 /** @typedef {import('../domain').SyncVersion} SyncVersion */
 /** @typedef {import('../domain').SyncBlob} SyncBlob */
@@ -74,7 +75,7 @@ const clientIp = (req) =>
   req.headers.get('x-nf-client-connection-ip') || (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'desconocida';
 
 /** Método HTTP de cada acción. @type {Readonly<Record<string, 'GET' | 'POST'>>} */
-const ROUTES = Object.freeze({ list: 'GET', get: 'POST', put: 'POST', purge: 'POST' });
+const ROUTES = Object.freeze({ list: 'GET', get: 'POST', put: 'POST', purge: 'POST', clear_space: 'POST' });
 
 /**
  * Respuesta de error con un `code` estable (para el cliente) y el texto para
@@ -524,6 +525,49 @@ export function createSyncHandler({ store, tokenHash: tokenHashOpt, now = Date.n
     return json(200, { purged });
   }
 
+  /** POST clear_space: borra todos los bloques de un espacio antes de re-cifrar bajo una nueva llave K (solo admin, M-12). @param {Peticion} p */
+  async function clearSpace({ esp, session }) {
+    if (!session?.user.admin) return fail(403, 'sin_permiso', 'Solo un administrador puede rotar y limpiar espacios cifrados.');
+    const [rList, cList] = await Promise.all([store.list({ prefix: `${esp}/r/` }), store.list({ prefix: `${esp}/c/` })]);
+    const keys = [...rList.blobs, ...cList.blobs].map((b) => b.key);
+    await mapLimit(keys, 16, (k) => store.delete(k));
+    return json(200, { deleted: keys.length });
+  }
+
+  /** Verifica permisos sobre espacios de adjuntos clínicos (`*-adjuntos`, M-12). @param {keyof typeof ROUTES} action @param {import('./accounts/store.js').Cuenta} u */
+  function attachmentsRoleDenied(action, u) {
+    if (action === 'put' && !can(u, PERMISSIONS.EDITAR_CLINICO)) {
+      return fail(403, 'sin_permiso', 'Solo perfiles clínicos pueden guardar adjuntos clínicos.');
+    }
+    if ((action === 'list' || action === 'get') && !can(u, PERMISSIONS.VER_CLINICO)) {
+      return fail(403, 'sin_permiso', 'Tu perfil no tiene acceso a adjuntos clínicos.');
+    }
+    return null;
+  }
+
+  /**
+   * Segregación de roles en servidor (M-12):
+   * - Adjuntos clínicos (`*-adjuntos`): solo perfiles clínicos o admin pueden leer, y solo clínicos escribir.
+   * - `purge`: clínicos o administradores.
+   * - `clear_space`: exclusivamente administradores.
+   * @param {keyof typeof ROUTES} action
+   * @param {string} esp
+   * @param {import('./accounts.js').Autenticado | null} session
+   */
+  function roleDenied(action, esp, session) {
+    if (!session) return action === 'clear_space' ? fail(403, 'sin_permiso', 'Requiere sesión de administrador.') : null;
+    const u = session.user;
+    if (esp.endsWith('-adjuntos')) {
+      const denied = attachmentsRoleDenied(action, u);
+      if (denied) return denied;
+    }
+    if (action === 'purge' && !can(u, PERMISSIONS.EDITAR_CLINICO) && !can(u, PERMISSIONS.AJUSTES)) {
+      return fail(403, 'sin_permiso', 'Tu perfil no puede purgar claves del servidor.');
+    }
+    if (action === 'clear_space' && !u.admin) return fail(403, 'sin_permiso', 'Solo un administrador puede hacer esto.');
+    return null;
+  }
+
   /**
    * @param {Request} req
    * @param {URL} url
@@ -535,16 +579,19 @@ export function createSyncHandler({ store, tokenHash: tokenHashOpt, now = Date.n
   async function route(req, url, esp, session, reqId) {
     const action = url.pathname.split('/').filter(Boolean).pop() || '';
     if (!Object.hasOwn(ROUTES, action)) return fail(404, 'ruta', 'Ruta no encontrada');
-    const method = ROUTES[/** @type {keyof typeof ROUTES} */ (action)];
+    const act = /** @type {keyof typeof ROUTES} */ (action);
+    const method = ROUTES[act];
     if (req.method !== method) {
       const r = fail(405, 'metodo', `Usa ${method} para ${action}`);
       r.headers.set('allow', method);
       return r;
     }
+    const denied = roleDenied(act, esp, session);
+    if (denied) return denied;
     /** Acción de cada ruta (el método de cada una está en ROUTES). @type {Record<keyof typeof ROUTES, (p: Peticion) => Promise<Response>>} */
-    const actions = { list, get: getItems, put: putItems, purge };
+    const actions = { list, get: getItems, put: putItems, purge, clear_space: clearSpace };
     try {
-      return await actions[/** @type {keyof typeof ROUTES} */ (action)]({ req, url, esp, session });
+      return await actions[act]({ req, url, esp, session });
     } catch (e) {
       if (e instanceof BodyError) return fail(e.status, e.code, e.message);
       console.error('sync error', reqId, e);

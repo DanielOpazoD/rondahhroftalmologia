@@ -1,6 +1,6 @@
 /** Formularios clínicos: guarda el borrador por atención y cierra la vista al bloquear o salir. */
 import { can, PERMISSIONS } from '../core/permissions.js';
-import { patientIdentityKey } from '../core/record.js';
+import { patientIdentityKey, isVoidedRecord } from '../core/record.js';
 import { html, setHtml } from './html.js';
 import { download, toast, required } from './dom.js';
 import { TOPICS } from './events.js';
@@ -85,11 +85,17 @@ function previewPdf(bytes, filename) {
   return { close, closed };
 }
 
+/** ¿La atención `id` sigue guardada, abierta y vigente (no anulada)? @param {import('./context.js').AppContext} ctx @param {string | null | undefined} id */
+function hasActiveEditableRecord(ctx, id) {
+  const current = ctx.records.find((rec) => rec.id === id);
+  return ctx.rec.id === id && Boolean(current) && !isVoidedRecord(current) && !isVoidedRecord(ctx.rec);
+}
+
 /**
  * @template {Record<string, string>} T
  * @param {import('./context.js').AppContext} ctx
  * @param {{title: string, body: import('./html.js').SafeHtml, initial: T, anchor: HTMLElement, id?: string | null,
- *   validate: (values: T) => string | null, build: (values: T) => Promise<Uint8Array>, filename: (values: T) => string,
+ *   auditEvent?: string, validate: (values: T) => string | null, build: (values: T) => Promise<Uint8Array>, filename: (values: T) => string,
  *   downloadLabel: string, className?: string, setup?: (form: HTMLFormElement) => void,
  *   remember: (values: T, previous: T) => boolean}} opts
  * @returns {Promise<void>}
@@ -103,8 +109,7 @@ export async function openClinicalForm(ctx, opts) {
   let revision = 0;
   const sameContext = () =>
     ctx.accounts?.user?.id === accountId &&
-    ctx.rec.id === opts.id &&
-    ctx.records.some((rec) => rec.id === opts.id) &&
+    hasActiveEditableRecord(ctx, opts.id) &&
     patientIdentityKey(ctx.rec) === patient &&
     can(ctx.accounts?.user, PERMISSIONS.EDITAR_CLINICO) &&
     !ctx.lock?.state.locked &&
@@ -212,7 +217,7 @@ export async function openClinicalForm(ctx, opts) {
      * @param {HTMLElement | null} submitter botón con que se envió el formulario
      */
     const deliver = async (bytes, values, submitter) => {
-      if (opts.id) ctx.accounts?.event('atencion.pdf', opts.id);
+      if (opts.id) ctx.accounts?.event(opts.auditEvent || 'atencion.pdf', opts.id);
       if (submitter instanceof HTMLButtonElement && submitter.value === 'print') {
         preview = previewPdf(bytes, opts.filename(values));
         await preview.closed;

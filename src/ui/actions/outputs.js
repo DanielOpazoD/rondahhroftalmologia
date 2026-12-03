@@ -3,6 +3,8 @@
  */
 import { buildAttentionPdf, pdfFileName } from '../../specialties/activa/index.js';
 import { createSecret } from '../../core/pseudonym.js';
+import { attentionsOf } from '../../core/patient.js';
+import { packPatientDossier } from '../../core/patientDossier.js';
 import { toast, download, copyText } from '../dom.js';
 import { withBusy } from '../busy.js';
 import { uiCopy } from '../modal.js';
@@ -37,6 +39,22 @@ async function annexFrom(m, bytes) {
  * con la forma de una atención en blanco; ver core/record.js).
  * @typedef {import('../../domain').Atencion | import('../../core/record.js').AtencionEnBlanco} AtencionDeSalida
  */
+
+/**
+ * Carga metadatos y bytes locales de los adjuntos de una atención para el expediente del paciente.
+ * @param {ReturnType<import('../../storage/store.js').createStore>} store
+ * @param {string} recId
+ * @param {import('../../domain').Adjunto[]} attachments
+ * @param {Map<string, Uint8Array>} attachmentBytes
+ */
+async function collectRecordAttachments(store, recId, attachments, attachmentBytes) {
+  if (!store.supportsAttachments()) return;
+  for (const m of store.loadAttachments(recId)) {
+    attachments.push(m);
+    const d = await store.loadAttachmentData(m.id);
+    if (d?.bytes) attachmentBytes.set(m.id, d.bytes);
+  }
+}
 
 /**
  * @param {import("../context.js").AppContext} ctx contexto de la aplicación (ver ui/context.js)
@@ -128,6 +146,42 @@ export function outputActions(ctx, store) {
           copyText: text,
         });
       }
+    },
+
+    /**
+     * Descarga la copia íntegra del expediente del paciente (carátula, JSON portable,
+     * PDFs de todas sus atenciones y adjuntos locales) y audita `ficha.copia_paciente`.
+     * @param {string} pacienteId
+     * @param {HTMLButtonElement} button
+     */
+    async exportPatientDossier(pacienteId, button) {
+      const patient = store.getPatient(pacienteId);
+      if (!patient) return;
+      await withBusy(button, async () => {
+        const recs = attentionsOf(ctx.records, pacienteId, { includeVoided: true });
+        const pdfs = [];
+        const auditDocs = [];
+        /** @type {import('../../domain').Adjunto[]} */
+        const attachments = [];
+        /** @type {Map<string, Uint8Array>} */
+        const attachmentBytes = new Map();
+        const opts = ctx.pdfOptions();
+        const tpl = ctx.templateBytes();
+        for (const r of recs) {
+          const built = await buildAttentionPdf(tpl, r, ctx.procs, opts);
+          pdfs.push({ name: pdfFileName(r), bytes: built.bytes });
+          if (r.id) {
+            const entries = store.auditFor(r.id);
+            if (entries.length) auditDocs.push({ id: 'b_' + r.id, atencionId: r.id, entries });
+            await collectRecordAttachments(store, r.id, attachments, attachmentBytes);
+          }
+        }
+        const pack = packPatientDossier({ patient, records: recs, pdfs, auditDocs, attachments, attachmentBytes });
+        download(new Blob([/** @type {BlobPart} */ (pack.bytes)], { type: 'application/zip' }), pack.fileName, 'application/zip');
+        ctx.accounts?.event('ficha.copia_paciente', pacienteId, { n: recs.length });
+        const missing = pack.missingAttachments ? ` (${pack.missingAttachments} adjunto(s) aún no están en este equipo)` : '';
+        toast(`Expediente íntegro descargado (${recs.length} atención(es))${missing}`, missing ? 5000 : 3000);
+      });
     },
 
     /** Clave de seudonimización del equipo (se crea si no existe). */

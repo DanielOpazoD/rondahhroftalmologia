@@ -14,8 +14,8 @@ import {
 } from '../src/sync/accountCrypto.js';
 import {
   passwordProblem,
-  rutBody,
-  initialPassword,
+  generateTempPassword,
+  INITIAL_PASSWORD_HOURS,
   accountRut,
   newUserId,
   loginState,
@@ -43,9 +43,12 @@ const unknownRut = (i) => {
 };
 
 describe('reglas de cuentas', () => {
-  test('clave inicial = RUT sin dígito verificador; reglas de la clave nueva', () => {
-    assert.equal(rutBody('17.752.753-K'), '17752753');
-    assert.equal(initialPassword('07.752.753-k'), '7752753');
+  test('clave temporal aleatoria (12 h); reglas de la clave nueva (prohíbe incluir el RUT)', () => {
+    assert.equal(INITIAL_PASSWORD_HOURS, 12);
+    const t1 = generateTempPassword();
+    const t2 = generateTempPassword();
+    assert.match(t1, /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+    assert.notEqual(t1, t2);
     assert.equal(accountRut('17752753k'), '17752753-K');
     assert.equal(accountRut('17.752.753-1'), '', 'RUT con dígito verificador inválido');
     assert.match(passwordProblem('Ab1#'), /8 caracteres/);
@@ -60,6 +63,7 @@ describe('reglas de cuentas', () => {
     assert.equal(passwordProblem('Ojo#2027', { current: 'Ojo#2026' }), null);
     assert.equal(passwordProblem('Ñandu-77'), null, 'la Ñ cuenta como mayúscula');
     assert.match(passwordProblem('17752753', { rut: ADMIN_RUT }), /mayúscula/);
+    assert.match(passwordProblem('A#17752753', { rut: ADMIN_RUT }), /RUT/);
     assert.equal(passwordProblem('Clave#12', { rut: ADMIN_RUT }), null);
     assert.match(newUserId(), USER_ID_RE);
     assert.equal(loginState({ estado: 'activo', debeCambiar: true, tempExpira: 10 }, 20), 'clave_inicial_vencida');
@@ -111,15 +115,20 @@ async function setup() {
   const teamKey = await importEncKey(keys.encKey);
   /** Secretos TOTP activos por RUT normalizado para los ayudantes de prueba. */
   const totpSecrets = new Map();
-  /** Datos de una cuenta nueva con su clave inicial, calculados como en el PC. */
-  const newAccount = async ({ rut, nombre, rol, admin = false, complemento, uid }) => ({
-    id: uid,
-    rut,
-    rol,
-    admin,
-    perfil: await encryptProfile(teamKey, uid, { nombre, rut, rol }),
-    ...(await credentialsFor({ password: initialPassword(rut), teamKeyB64: keys.encKey, uid, complemento, iterations: ITER })),
-  });
+  /** Clave temporal aleatoria usada al crear cada cuenta en la prueba (por RUT canónico). */
+  const tempPasswords = new Map();
+  /** Datos de una cuenta nueva con clave temporal aleatoria, calculados como en el PC. */
+  const newAccount = async ({ rut, nombre, rol, admin = false, complemento, uid, password = generateTempPassword() }) => {
+    tempPasswords.set(accountRut(rut), password);
+    return {
+      id: uid,
+      rut,
+      rol,
+      admin,
+      perfil: await encryptProfile(teamKey, uid, { nombre, rut, rol }),
+      ...(await credentialsFor({ password, teamKeyB64: keys.encKey, uid, complemento, iterations: ITER })),
+    };
+  };
   /** Configura Google Authenticator (TOTP) sobre una sesión sin 2FA y guarda el secreto para ingresos futuros. */
   const enroll2fa = async (token, rut) => {
     const init = await call('cuentas/totp_iniciar', { token, body: {} });
@@ -151,7 +160,7 @@ async function setup() {
     const c = await credentialsFor({ password, teamKeyB64: keys.encKey, uid, complemento, iterations: ITER });
     return call('cuentas/clave', { token, body: { ...c, ...(accesoActual ? { accesoActual } : {}) } });
   };
-  return { keys, secret, accounts, store, clock, call, newAccount, enroll2fa, totpSecrets, login, changePassword, teamKey };
+  return { keys, secret, accounts, store, clock, call, newAccount, tempPasswords, enroll2fa, totpSecrets, login, changePassword, teamKey };
 }
 
 /** Activa las cuentas con un primer administrador, deja su clave cambiada y su 2FA configurado. */
@@ -162,7 +171,7 @@ async function activated() {
   const usuario = await env.newAccount({ rut: ADMIN_RUT, nombre: 'Dra. Admin Prueba', rol: 'medico', complemento: prep.complemento, uid });
   const act = await env.call('cuentas/activar', { token: env.keys.token, body: { usuario } });
   assert.equal(act.status, 200, JSON.stringify(act.body));
-  const first = await env.login(ADMIN_RUT, '17752753');
+  const first = await env.login(ADMIN_RUT, env.tempPasswords.get(accountRut(ADMIN_RUT)));
   assert.equal(first.status, 200);
   const changed = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, 'Ojo2026');
   assert.equal(changed.status, 200);
@@ -197,9 +206,10 @@ describe('servidor de cuentas', () => {
     assert.equal(legacy.status, 401);
     assert.equal(legacy.body.code, 'sesion_invalida');
 
-    // Primer ingreso con el RUT sin dígito verificador.
-    assert.equal((await env.login(ADMIN_RUT, '17752754')).status, 401);
-    const r = await env.login('17752753-k', '17752753');
+    // Primer ingreso con la clave temporal aleatoria (el RUT sin dígito verificador NO sirve).
+    const adminTemp = env.tempPasswords.get(accountRut(ADMIN_RUT));
+    assert.equal((await env.login(ADMIN_RUT, '17752753')).status, 401);
+    const r = await env.login('17752753-k', adminTemp);
     assert.equal(r.status, 200);
     const u = r.body.usuario;
     assert.equal(u.debeCambiar, true);
@@ -221,7 +231,7 @@ describe('servidor de cuentas', () => {
     const mfa = await env.enroll2fa(c.body.token, ADMIN_RUT);
     assert.equal(mfa.respaldos.length, 8);
     assert.equal((await env.call('sync/list', { method: 'GET', token: mfa.token })).status, 200);
-    assert.equal((await env.login(ADMIN_RUT, '17752753')).status, 401);
+    assert.equal((await env.login(ADMIN_RUT, adminTemp)).status, 401);
     const again = await env.login(ADMIN_RUT, 'Ojo2026');
     assert.equal(again.body.usuario.debeCambiar, false);
     assert.equal(again.body.usuario.debeConfigurar2fa, false);
@@ -282,12 +292,14 @@ describe('servidor de cuentas', () => {
     const env = await activated();
     const uid = newUserId();
     const { body: prep } = await env.call('cuentas/preparar', { token: env.adminToken, body: { id: uid } });
+    const admTemp = generateTempPassword();
     const acc = await env.newAccount({
       rut: '11.111.111-1',
       nombre: 'Ana Admisión',
       rol: 'administrativo',
       complemento: prep.complemento,
       uid,
+      password: admTemp,
     });
     const created = await env.call('cuentas/crear', { token: env.adminToken, body: acc });
     assert.equal(created.status, 200);
@@ -299,8 +311,8 @@ describe('servidor de cuentas', () => {
     const dup = await env.newAccount({ rut: '11111111-1', nombre: 'Otra', rol: 'medico', complemento: prep2.complemento, uid: uid2 });
     assert.equal((await env.call('cuentas/crear', { token: env.adminToken, body: dup })).status, 409);
 
-    // La administrativa entra, cambia su clave, activa 2FA y sincroniza; no puede administrar.
-    const first = await env.login('11.111.111-1', '11111111');
+    // La administrativa entra con su clave temporal, cambia su clave, activa 2FA y sincroniza; no puede administrar.
+    const first = await env.login('11.111.111-1', admTemp);
     const c = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, 'Admis1');
     const tok = (await env.enroll2fa(c.body.token, '11.111.111-1')).token;
     assert.equal((await env.call('sync/list', { method: 'GET', token: tok })).status, 200);
@@ -332,16 +344,24 @@ describe('servidor de cuentas', () => {
     ]);
   });
 
-  test('clave inicial: vence a las 24 horas; restablecer da otra y cierra las sesiones', async () => {
+  test('clave temporal: vence a las 12 horas; restablecer da otra y cierra las sesiones', async () => {
     const env = await activated();
     const uid = newUserId();
     const { body: prep } = await env.call('cuentas/preparar', { token: env.adminToken, body: { id: uid } });
+    const temp1 = generateTempPassword();
     await env.call('cuentas/crear', {
       token: env.adminToken,
-      body: await env.newAccount({ rut: '11.111.111-1', nombre: 'Luis Tardío', rol: 'medico', complemento: prep.complemento, uid }),
+      body: await env.newAccount({
+        rut: '11.111.111-1',
+        nombre: 'Luis Tardío',
+        rol: 'medico',
+        complemento: prep.complemento,
+        uid,
+        password: temp1,
+      }),
     });
-    env.clock.t += 25 * 3600_000; // más de 24 h
-    const late = await env.login('11.111.111-1', '11111111');
+    env.clock.t += 13 * 3600_000; // más de 12 h
+    const late = await env.login('11.111.111-1', temp1);
     assert.equal(late.status, 403);
     assert.equal(late.body.code, 'clave_inicial_vencida');
     // El administrador la restablece (su sesión dura 12 h: entra de nuevo).
@@ -351,15 +371,17 @@ describe('servidor de cuentas', () => {
     assert.equal((await env.call('cuentas/preparar', { token: adminTok, body: { id: newUserId(), existente: true } })).status, 400);
     const again = await env.call('cuentas/preparar', { token: adminTok, body: { id: uid, existente: true } });
     assert.equal(again.body.complemento, prep.complemento);
+    const temp2 = generateTempPassword();
     const c = await credentialsFor({
-      password: '11111111',
+      password: temp2,
       teamKeyB64: env.keys.encKey,
       uid,
       complemento: again.body.complemento,
       iterations: ITER,
     });
     assert.equal((await env.call('cuentas/restablecer', { token: adminTok, body: { id: uid, ...c } })).status, 200);
-    assert.equal((await env.login('11.111.111-1', '11111111')).status, 200);
+    assert.equal((await env.login('11.111.111-1', temp1)).status, 401);
+    assert.equal((await env.login('11.111.111-1', temp2)).status, 200);
   });
 
   test('sesión: token alterado o vencido no sirve; salir la cierra', async () => {
@@ -427,27 +449,29 @@ describe('servidor de cuentas', () => {
 test('recuperar un administrador con la contraseña del equipo (script de operación)', async () => {
   const env = await activated();
   const accounts = createAccounts({ store: env.store, secret: tokenHash(env.keys.token), now: () => env.clock.t });
-  const creds = (rut) => (uid, complemento) =>
-    credentialsFor({ password: initialPassword(rut), teamKeyB64: env.keys.encKey, uid, complemento, iterations: ITER });
-  // La cuenta existente vuelve a la clave inicial, sin 2FA y como administradora activa.
+  const creds = (password) => (uid, complemento) =>
+    credentialsFor({ password, teamKeyB64: env.keys.encKey, uid, complemento, iterations: ITER });
+  // La cuenta existente vuelve a una clave temporal aleatoria, sin 2FA y como administradora activa.
   assert.equal((await env.login(ADMIN_RUT, 'Olvidada1')).status, 401);
-  const r = await accounts.recoverAdmin({ rut: ADMIN_RUT, credentials: creds(ADMIN_RUT) });
+  const tAdmin = generateTempPassword();
+  const r = await accounts.recoverAdmin({ rut: ADMIN_RUT, credentials: creds(tAdmin) });
   assert.deepEqual(r, { uid: env.adminId, creada: false });
-  const back = await env.login(ADMIN_RUT, '17752753', { raw: true });
+  const back = await env.login(ADMIN_RUT, tAdmin, { raw: true });
   assert.equal(back.status, 200);
   assert.equal(back.body.requiere2fa, undefined, 'recoverAdmin también reinicia el 2FA');
   assert.equal(back.body.usuario.debeCambiar, true);
   assert.equal(back.body.usuario.debeConfigurar2fa, true);
   assert.equal(back.body.usuario.admin, true);
   // Un RUT sin cuenta: se crea (con nombre) como administrador.
-  await assert.rejects(accounts.recoverAdmin({ rut: '11.111.111-1', credentials: creds('11.111.111-1') }), /nombre/);
+  const tNew = generateTempPassword();
+  await assert.rejects(accounts.recoverAdmin({ rut: '11.111.111-1', credentials: creds(tNew) }), /nombre/);
   const n = await accounts.recoverAdmin({
     rut: '11.111.111-1',
-    credentials: creds('11.111.111-1'),
+    credentials: creds(tNew),
     perfil: (uid) => encryptProfile(env.teamKey, uid, { nombre: 'Nuevo Admin', rut: '11111111-1', rol: 'medico' }),
   });
   assert.equal(n.creada, true);
-  assert.equal((await env.login('11.111.111-1', '11111111')).body.usuario.admin, true);
+  assert.equal((await env.login('11.111.111-1', tNew)).body.usuario.admin, true);
 });
 
 test('registro de accesos: el rango es de hora local (de tarde en Rapa Nui ya es otro día UTC)', async () => {
@@ -487,10 +511,11 @@ async function raw(env, path, { method = 'POST', body, headers = {} } = {}) {
 async function addUser(env, { rut, rol = 'medico', admin = false, password, skip2fa = false }) {
   const uid = newUserId();
   const { body: prep } = await env.call('cuentas/preparar', { token: env.adminToken, body: { id: uid } });
-  const acc = await env.newAccount({ rut, nombre: 'Persona Prueba', rol, admin, complemento: prep.complemento, uid });
+  const temp = generateTempPassword();
+  const acc = await env.newAccount({ rut, nombre: 'Persona Prueba', rol, admin, complemento: prep.complemento, uid, password: temp });
   const created = await env.call('cuentas/crear', { token: env.adminToken, body: acc });
   assert.equal(created.status, 200, JSON.stringify(created.body));
-  const first = await env.login(rut, initialPassword(rut));
+  const first = await env.login(rut, temp);
   assert.equal(first.status, 200);
   if (!password) return { uid, acc, token: first.body.token };
   const c = await env.changePassword(first.body.token, uid, first.body.usuario.complemento, password);
@@ -987,10 +1012,8 @@ test('desactivar cierra la sesión abierta aunque haya empezado ayer, sin leer t
   assert.ok(mine.length && mine.every((s) => s.fin && s.motivo), 'la sesión de ayer quedó cerrada');
 });
 
-test('iteraciones de PBKDF2: las de todas las cuentas (subirlas sin migrar delataría qué RUT tiene cuenta)', async () => {
-  // La sal falsa de un RUT sin cuenta responde ACCOUNT_ITERATIONS. Si cambia,
-  // las cuentas existentes (310 000) se distinguirían de las inexistentes.
-  assert.equal(ACCOUNT_ITERATIONS, 310_000, 'antes de subirlas, migra todas las cuentas al entrar (ADR 0014)');
+test('iteraciones de PBKDF2: 600 000 (OWASP 2023+) con migración automática al entrar (M-12)', async () => {
+  assert.equal(ACCOUNT_ITERATIONS, 600_000);
   const keys = await deriveTeamKeys('K7QM3-XRT9P-ZAWD4-N8F2C', 1000);
   const c = await credentialsFor({ password: 'Ojo#2026', teamKeyB64: keys.encKey, uid: 'u0123456789abcdef', complemento: 'ab'.repeat(32) });
   assert.equal(c.iter, ACCOUNT_ITERATIONS);
@@ -1160,10 +1183,15 @@ describe('servidor de cuentas: escrituras simultáneas en una cuenta', () => {
   test('dos altas simultáneas con el mismo RUT: solo una crea la cuenta', async () => {
     const env = await activated();
     const accounts = [];
+    const temps = [];
     for (let i = 0; i < 2; i++) {
       const uid = newUserId();
       const { body: prep } = await env.call('cuentas/preparar', { token: env.adminToken, body: { id: uid } });
-      accounts.push(await env.newAccount({ rut: RUT, nombre: 'Persona ' + i, rol: 'medico', complemento: prep.complemento, uid }));
+      const temp = generateTempPassword();
+      temps.push(temp);
+      accounts.push(
+        await env.newAccount({ rut: RUT, nombre: 'Persona ' + i, rol: 'medico', complemento: prep.complemento, uid, password: temp }),
+      );
     }
     const before = (await env.store.list({ prefix: '_cuentas/u/' })).blobs.length;
     // La primera ve que el RUT está libre y se detiene; la segunda se completa entretanto.
@@ -1175,7 +1203,7 @@ describe('servidor de cuentas: escrituras simultáneas en una cuenta', () => {
     const r = await first;
     assert.deepEqual([r.status, r.body.code, second.status], [409, 'rut_existe', 200]);
     assert.equal((await env.store.list({ prefix: '_cuentas/u/' })).blobs.length, before + 1, 'una sola cuenta nueva');
-    const back = await env.login(RUT, initialPassword(RUT));
+    const back = await env.login(RUT, temps[1]);
     assert.equal(back.body.usuario.id, accounts[1].id);
   });
 });

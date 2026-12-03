@@ -178,6 +178,7 @@ export function createLogin({ db, keys, attempts, verifyFactor, now, randId }) {
     if (cur.verificador !== verificador) return fail(401, 'credenciales', 'RUT o clave incorrectos.');
     const state = loginState(cur, t);
     if (state === 'desactivada') return fail(403, 'cuenta_desactivada', 'Tu cuenta está desactivada. Habla con un administrador.');
+    if (state === 'expirada') return fail(403, 'cuenta_expirada', 'Tu cuenta de ronda venció. Pide a un administrador que la renueve.');
     if (state === 'bloqueada') return lockedResponse(cur.bloqueadaHasta, t);
     if (state === 'clave_inicial_vencida') {
       return fail(403, 'clave_inicial_vencida', 'Tu clave inicial venció. Pide a un administrador que la restablezca.');
@@ -207,6 +208,7 @@ export function createLogin({ db, keys, attempts, verifyFactor, now, randId }) {
         perfil,
         envuelta,
         complemento: keys.complementOf(id),
+        confidencialidadVersion: cuenta.confidencialidad?.version || null,
         ...(factor ? { totpSecreto: factor.secret, respaldosRestantes } : {}),
       },
     });

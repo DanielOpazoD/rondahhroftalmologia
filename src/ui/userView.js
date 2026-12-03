@@ -179,7 +179,7 @@ async function accountMenu(ctx, anchor) {
     anchor,
     [
       { value: 'clave', label: 'Cambiar mi clave' },
-      { value: 'bloquear', label: 'Bloquear', hint: 'Pide tu clave para volver' },
+      { value: 'bloquear', label: 'Bloquear', hint: 'Cierra la sesión y limpia la pantalla' },
       { value: 'salir', label: 'Cerrar sesión' },
     ],
     { label: 'Sesión' },

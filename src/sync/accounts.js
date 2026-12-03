@@ -91,19 +91,22 @@ function accessDenied(acceso, a) {
 }
 
 /**
- * @param {{store: BlobStore, secret: string | undefined, now?: () => number,
+ * @param {{store: BlobStore, secret: string | undefined, teamSecret?: string, totpSecret?: string, now?: () => number,
  *   rand?: (n: number) => Uint8Array, log?: (entry: Record<string, unknown>) => void}} deps
- *   `secret`: SYNC_TOKEN_SHA256 (hex). Sin él, las cuentas no están disponibles.
+ *   `secret`: ACCOUNTS_SERVER_SECRET (o SYNC_TOKEN_SHA256). `teamSecret`: SYNC_TOKEN_SHA256 (solo activación).
+ *   `totpSecret`: TOTP_ENC_KEY (cifrado independiente de secretos TOTP en almacén).
  */
 export function createAccounts({
   store,
   secret,
+  teamSecret,
+  totpSecret,
   now = Date.now,
   rand = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
   log = () => {},
 }) {
   const randId = (n = 12) => Array.from(rand(n), (b) => (b % 36).toString(36)).join('');
-  const keys = createSecrets(secret);
+  const keys = createSecrets(teamSecret || totpSecret ? { secret, teamSecret, totpSecret } : secret);
   const db = createAccountStore({ store, now, randId, rutHashOf: keys.rutHashOf });
   // Intentos anotados uno por uno (attempts.js): muchos a la vez no se pierden.
   const attempts = createAttempts(store, '_limites/cuentas/');
@@ -125,6 +128,8 @@ export function createAccounts({
     activar: { method: 'POST', acceso: 'publica', run: admin.activar },
     salir: { method: 'POST', acceso: 'sesion', run: session.salir },
     clave: { method: 'POST', acceso: 'sesion', run: session.clave },
+    migrar_clave: { method: 'POST', acceso: 'usuario', run: session.migrarClave },
+    confidencialidad: { method: 'POST', acceso: 'usuario', run: session.confidencialidad },
     totp_iniciar: { method: 'POST', acceso: 'sesion', run: totp.iniciar },
     totp_confirmar: { method: 'POST', acceso: 'sesion', run: totp.confirmar },
     totp_respaldos: { method: 'POST', acceso: 'usuario', run: totp.respaldos },
@@ -135,6 +140,7 @@ export function createAccounts({
     editar: { method: 'POST', acceso: 'admin', run: admin.editar },
     restablecer: { method: 'POST', acceso: 'admin', run: admin.restablecer },
     restablecer_2fa: { method: 'POST', acceso: 'admin', run: admin.restablecer2fa },
+    rotar_equipo: { method: 'POST', acceso: 'admin', run: admin.rotarEquipo },
     auditoria: { method: 'GET', acceso: 'admin', run: admin.auditoria },
   };
 

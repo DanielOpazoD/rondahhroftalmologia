@@ -4,7 +4,7 @@
  * informar eventos de lectura. (Abrir la sesión está en login.js.)
  */
 import { json, fail, bearer } from './http.js';
-import { isCredentials, logoutReason, eventBatch, clientEvent, MAX_EVENTS } from './validate.js';
+import { isCredentials, logoutReason, eventBatch, clientEvent, MAX_EVENTS, isConfidentialityBody, isMigrateIterBody } from './validate.js';
 import { safeEqual } from './secrets.js';
 
 /** @typedef {import('./store.js').Cuenta} Cuenta */
@@ -37,6 +37,9 @@ export function createSessionActions({ db, keys, now }) {
     const user = await db.getUser(p.u);
     if (!user || user.estado !== 'activo') {
       return { ok: false, response: fail(403, 'cuenta_desactivada', 'Tu cuenta está desactivada. Habla con un administrador.') };
+    }
+    if (user.expiraEn && user.expiraEn <= t) {
+      return { ok: false, response: fail(403, 'cuenta_expirada', 'Tu cuenta de ronda venció. Pide a un administrador que la renueve.') };
     }
     if (ses.fin) return { ok: false, response: expired };
     if (t - ses.ultimo > 60_000) await db.putSession(p.s, { ...ses, ultimo: t });
@@ -117,5 +120,33 @@ export function createSessionActions({ db, keys, now }) {
     return json(200, { registrados: n });
   }
 
-  return { authenticate, salir, clave, eventos };
+  /** Registra aceptación explícita del compromiso de confidencialidad y deber de reserva (M-10). @param {PeticionConSesion} p */
+  async function confidencialidad({ b, t, a, me }) {
+    if (!isConfidentialityBody(b)) return fail(400, 'datos_invalidos', 'Versión de aviso de privacidad inválida.');
+    const r = await db.updateUser(me.id, (cur) => ({ ...cur, confidencialidad: { version: b.version, at: t }, actualizado: t }));
+    if (!r?.despues) return fail(403, 'cuenta_desactivada', 'Tu cuenta está desactivada. Habla con un administrador.');
+    await db.audit({ ev: 'sesion.confidencialidad', u: me.id, s: a.sid, det: { version: b.version } });
+    return json(200, { ok: true, version: b.version, at: t });
+  }
+
+  /** Migra las iteraciones PBKDF2 de la cuenta al estándar vigente (600.000, M-12) sin exigir nueva contraseña. @param {PeticionConSesion} p */
+  async function migrarClave({ b, t, a, me }) {
+    if (!isMigrateIterBody(b)) return fail(400, 'datos_invalidos', 'Datos de migración inválidos.');
+    const verificador = keys.verifierOf(b.acceso);
+    /** @param {Cuenta} cur */
+    const denied = (cur) => {
+      if (!safeEqual(keys.verifierOf(b.accesoActual), cur.verificador)) return fail(401, 'credenciales', 'La clave actual no es correcta.');
+      if (b.iter <= cur.iter) return fail(400, 'iter_invalido', 'Las iteraciones nuevas deben superar las actuales.');
+      return null;
+    };
+    const r = await db.updateUser(me.id, (cur) =>
+      denied(cur) ? null : { ...cur, sal: b.sal, iter: b.iter, verificador, envuelta: b.envuelta, actualizado: t },
+    );
+    if (!r) return fail(403, 'cuenta_desactivada', 'Tu cuenta está desactivada.');
+    if (!r.despues) return /** @type {Response} */ (denied(r.antes));
+    await db.audit({ ev: 'sesion.migrar_iter', u: me.id, s: a.sid, det: { desde: r.antes.iter, hasta: b.iter } });
+    return json(200, { ok: true, iter: b.iter });
+  }
+
+  return { authenticate, salir, clave, eventos, confidencialidad, migrarClave };
 }

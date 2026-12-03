@@ -63,6 +63,8 @@ export interface Perfil {
   id: string;
   nombre: string;
   rut: string;
+  /** Especialidad o título profesional (opcional). */
+  especialidad?: string;
   /** medico | enfermeria | tens | tecnologo | admision | otro, o uno de una versión más nueva. */
   rol: string;
   created: number;
@@ -169,7 +171,7 @@ export interface AuditChange {
 export interface AuditEntry {
   id: string;
   at: number;
-  tipo: 'ingresada' | 'creada' | 'editada' | 'eliminada';
+  tipo: 'ingresada' | 'creada' | 'editada' | 'cerrada' | 'adenda' | 'eloisa' | 'anulada' | 'eliminada';
   equipo: string;
   equipoId: string;
   autor?: string;

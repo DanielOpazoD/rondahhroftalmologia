@@ -24,6 +24,47 @@ const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 /** @type {(k: unknown) => k is string} */
 export const isSafeKey = (k) => typeof k === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(k) && !FORBIDDEN.has(k);
 
+/** Claves de sistema que marcan la anulación lógica de una atención clínica (Ley 20.584 / DS 41). */
+export const VOIDED_FIELDS = Object.freeze(['anulada_en', 'anulada_motivo', 'anulada_por', 'anulada_por_id']);
+
+/** Claves de sistema de cierre clínico inmutable y conciliación con Eloísa (Ley 20.584 / DS 41). */
+export const LIFECYCLE_FIELDS = Object.freeze([
+  'cerrada_en',
+  'cerrada_por',
+  'cerrada_por_id',
+  'eloisa_en',
+  'eloisa_por',
+  'eloisa_por_id',
+  'eloisa_folio',
+]);
+
+/** Prefijo de claves para adendas clínicas fechadas y firmadas (`f.adenda_<id>`). */
+export const ADDENDUM_PREFIX = 'adenda_';
+
+/**
+ * ¿La atención fue anulada lógicamente? Se conserva para trazabilidad, fuera de estadísticas y reportes.
+ * @param {{f?: Record<string, string | undefined>} | null | undefined} r
+ */
+export const isVoidedRecord = (r) => Boolean(r?.f?.anulada_en);
+
+/**
+ * ¿La atención fue cerrada clínicamente? Queda en solo lectura y solo admite adendas fechadas.
+ * @param {{f?: Record<string, string | undefined>} | null | undefined} r
+ */
+export const isClosedRecord = (r) => Boolean(r?.f?.cerrada_en);
+
+/**
+ * ¿La atención ya fue volcada y conciliada en la ficha oficial Eloísa?
+ * @param {{f?: Record<string, string | undefined>} | null | undefined} r
+ */
+export const isInEloisa = (r) => Boolean(r?.f?.eloisa_en);
+
+/**
+ * ¿La atención no admite edición directa de campos clínicos (anulada o cerrada)?
+ * @param {{f?: Record<string, string | undefined>} | null | undefined} r
+ */
+export const isImmutableRecord = (r) => isVoidedRecord(r) || isClosedRecord(r);
+
 /** ¿Tiene valor? (ni vacío, ni null, ni undefined) @param {unknown} v */
 const present = (v) => v !== undefined && v !== null && v !== '';
 

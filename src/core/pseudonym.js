@@ -114,7 +114,62 @@ export function nameTokens(name) {
 }
 
 /**
- * Reemplaza identificadores en un texto libre.
+ * Topónimos, sectores y calles locales de Rapa Nui cuya presencia en texto libre
+ * puede facilitar la reidentificación en una población insular pequeña (M-13).
+ * Ordenados de más largos a más cortos para evitar coincidencias parciales.
+ */
+const RAPA_NUI_TOPONYMS = Object.freeze([
+  'Te Pito o te Henua',
+  'Hospital Hanga Roa',
+  'Caleta Hanga Piko',
+  'Hanga Vare Vare',
+  'Hanga Roa Otai',
+  'Isla de Pascua',
+  'Ahu Tongariki',
+  'Policarpo Toro',
+  'Te Pito Kura',
+  'Atamu Tekena',
+  'Motu Kao Kao',
+  'Rano Raraku',
+  'Ahu Nau Nau',
+  'Ahu Vinapu',
+  "Hotu Matu'a",
+  "Hanga Kio'e",
+  'Simón Paoa',
+  'Hanga Piko',
+  'Hanga Oteo',
+  'Hanga Kioe',
+  'Hotu Matua',
+  'Ahu Akivi',
+  'Ahu Tahai',
+  'Hanga Roa',
+  'Hanga Nui',
+  'Rano Aroi',
+  'Papa Vaka',
+  'Tongariki',
+  'Rapa Nui',
+  'Rano Kau',
+  'Puna Pau',
+  'Motu Nui',
+  'Mataveri',
+  'Akahanga',
+  'Terevaka',
+  'Anakena',
+  'Orongo',
+  'Vinapu',
+  'Vaitea',
+  'Ovahe',
+  'Tahai',
+  'Vaihu',
+  'Orito',
+  'Apina',
+  'Poike',
+]);
+
+const TOPONYM_REGEXES = RAPA_NUI_TOPONYMS.map((place) => wordRegex(place));
+
+/**
+ * Reemplaza identificadores y topónimos locales en un texto libre.
  * @param {string} text
  * @param {{names?: string[]}} [ctx] nombres (paciente, médico) a ocultar
  */
@@ -128,6 +183,7 @@ export function scrubText(text, ctx = {}) {
   s = s.replace(/\+?\d(?:[\s.-]?\d){7,}/g, '[NÚMERO]');
   const tokens = (ctx.names || []).flatMap(nameTokens).sort((a, b) => b.length - a.length);
   for (const t of tokens) s = s.replace(wordRegex(t), '[NOMBRE]');
+  for (const re of TOPONYM_REGEXES) s = s.replace(re, '[LUGAR]');
   return s;
 }
 
@@ -160,31 +216,39 @@ export function generalizeDate(iso, mode, firstDate) {
 }
 
 /**
+ * Revisa un registro en busca de identificadores filtrados en el texto de salida.
+ * @param {Record<string, string>} f
+ * @param {{text: string, digits: string, digitsCompact: string}} out
+ * @param {Map<string, {tipo: string, muestra: string}>} found
+ * @param {(s: string) => string} mask
+ */
+function scanRecordLeaks(f, out, found, mask) {
+  for (const name of [f.paciente_nombre, f.consentimiento_representante]) {
+    for (const t of nameTokens(name).filter((x) => x.length >= 4)) {
+      if (new RegExp(`(?<![\\p{L}])${t}(?![\\p{L}])`, 'u').test(out.text)) found.set('n:' + t, { tipo: 'Nombre', muestra: mask(t) });
+    }
+  }
+  const rut = cleanRut(f.paciente_rut).slice(0, -1);
+  if (rut.length >= 7 && out.digits.includes(rut)) found.set('r:' + rut, { tipo: 'RUT', muestra: mask(rut) });
+  const fono = String(f.paciente_fono || '').replace(/\D/g, '');
+  if (fono.length >= 8 && out.digitsCompact.includes(fono.slice(-8))) found.set('f:' + fono, { tipo: 'Teléfono', muestra: mask(fono) });
+}
+
+/**
  * Busca en la salida (texto serializado) identificadores de los pacientes
- * originales: palabras del nombre (4+ letras), cuerpo del RUT y teléfono.
+ * originales: nombre/representante (4+ letras), cuerpo del RUT y teléfono.
  * @param {string} outputText
  * @param {import('../domain').RegistroFusionable[]} records
  * @returns {{tipo: string, muestra: string}[]} hallazgos (con el valor enmascarado)
  */
 export function findLeaks(outputText, records) {
-  const text = normalizeText(outputText);
   const digits = String(outputText).replace(/\D+/g, ' ');
+  const out = { text: normalizeText(outputText), digits, digitsCompact: digits.replace(/ /g, '') };
   /** @type {Map<string, {tipo: string, muestra: string}>} */
   const found = new Map();
   /** @param {string} s */
   const mask = (s) => s.slice(0, 2) + '•'.repeat(Math.max(1, s.length - 2));
-  for (const r of records) {
-    const f = r.f || {};
-    for (const t of nameTokens(f.paciente_nombre).filter((x) => x.length >= 4)) {
-      if (new RegExp(`(?<![\\p{L}])${t}(?![\\p{L}])`, 'u').test(text)) found.set('n:' + t, { tipo: 'Nombre', muestra: mask(t) });
-    }
-    const rut = cleanRut(f.paciente_rut).slice(0, -1);
-    if (rut.length >= 7 && digits.includes(rut)) found.set('r:' + rut, { tipo: 'RUT', muestra: mask(rut) });
-    const fono = String(f.paciente_fono || '').replace(/\D/g, '');
-    if (fono.length >= 8 && digits.replace(/ /g, '').includes(fono.slice(-8))) {
-      found.set('f:' + fono, { tipo: 'Teléfono', muestra: mask(fono) });
-    }
-  }
+  for (const r of records) scanRecordLeaks(r.f || {}, out, found, mask);
   return [...found.values()];
 }
 
@@ -242,6 +306,58 @@ export function countAttention(correspondencia, codigo, f, basis) {
   };
   entry.atenciones++;
   correspondencia.set(codigo, entry);
+}
+
+/** Agrupa pacientes únicos por cuasi-identificador `(edad, sexo)`. @param {{codigo_paciente?: string, edad?: string | number, sexo?: string}[]} registros */
+function groupQuasiIdentifiers(registros) {
+  /** @type {Map<string, Set<string>>} */
+  const groups = new Map();
+  /** @type {Set<string>} */
+  const allPatients = new Set();
+  for (const r of registros) {
+    if (!r.codigo_paciente) continue;
+    allPatients.add(r.codigo_paciente);
+    const edad = r.edad === '' || r.edad === undefined ? 'Sin edad' : String(r.edad);
+    const key = `${edad} · ${r.sexo || 'Sin sexo'}`;
+    const set = groups.get(key) || new Set();
+    set.add(r.codigo_paciente);
+    groups.set(key, set);
+  }
+  return { groups, totalPacientes: allPatients.size };
+}
+
+/**
+ * Evalúa k-anonimato sobre los cuasi-identificadores `(edad, sexo)` en los
+ * registros seudonimizados (M-13 — Ley N° 21.719 en población insular pequeña).
+ * Cuenta pacientes únicos (`codigo_paciente`) por grupo `(edad, sexo)`.
+ * @param {{codigo_paciente?: string, edad?: string | number, sexo?: string}[]} registros
+ * @param {{minK?: number}} [opts]
+ */
+export function checkKAnonymity(registros, { minK = 5 } = {}) {
+  const { groups, totalPacientes } = groupQuasiIdentifiers(registros);
+  let kMinimo = Infinity;
+  let clasesRiesgo = 0;
+  let pacientesEnRiesgo = 0;
+  /** @type {{grupo: string, k: number}[]} */
+  const ejemplos = [];
+  for (const [grupo, set] of groups) {
+    const k = set.size;
+    if (k < kMinimo) kMinimo = k;
+    if (k >= minK) continue;
+    clasesRiesgo++;
+    pacientesEnRiesgo += k;
+    if (ejemplos.length < 5) ejemplos.push({ grupo, k });
+  }
+  return {
+    minK,
+    totalPacientes,
+    clasesTotales: groups.size,
+    clasesRiesgo,
+    pacientesEnRiesgo,
+    kMinimo: totalPacientes ? kMinimo : 0,
+    riesgo: totalPacientes > 0 && kMinimo < minK,
+    ejemplos,
+  };
 }
 
 /** Texto sin espacios sobrantes; undefined si queda vacío. @param {string | undefined} v */

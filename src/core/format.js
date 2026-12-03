@@ -25,6 +25,25 @@ export function fmtDateTime(date = new Date()) {
   return `${fmtDate(todayIso(date))} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+const hospitalClock = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Pacific/Easter',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Calendario y hora civil del Hospital Hanga Roa (`Pacific/Easter`), independientes del reloj del PC. */
+export function hospitalDateTime(now = new Date()) {
+  const parts = Object.fromEntries(hospitalClock.formatToParts(now).map(({ type, value }) => [type, value]));
+  return { fecha: `${parts.year}-${parts.month}-${parts.day}`, hora: `${parts.hour}:${parts.minute}` };
+}
+
+/** ¿Hora válida en formato 24 h `HH:MM`? @param {unknown} s @returns {s is string} */
+export const isTimeHm = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+
 /**
  * @param {unknown} s
  * @returns {s is string}

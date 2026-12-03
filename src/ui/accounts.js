@@ -7,7 +7,7 @@
 import { nameParts, personName } from '../core/names.js';
 import { profileNameFields, profileNameValues } from './patientFields.js';
 import { ESPECIALIDAD, ROLES } from '../config/catalogs.js';
-import { accountRut, passwordProblem, rutBody, PASSWORD_RULES } from '../core/accounts.js';
+import { accountRut, passwordProblem, PASSWORD_RULES, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
 import { rolLabel, makeMedico } from '../core/catalog.js';
 import { formatRut, rutKey } from '../core/format.js';
 import { blankRecord } from '../core/record.js';
@@ -250,6 +250,7 @@ export function createAccountsController(ctx, { vault } = {}) {
     await busy(true, 'Verificando…');
     try {
       const r = await session.login($('#loginRut').value, $('#loginPass').value);
+      $('#loginPass').value = '';
       await handleLoginResult(r);
     } catch (x) {
       $('#loginErr').textContent = errorMessage(x);
@@ -381,13 +382,15 @@ export function createAccountsController(ctx, { vault } = {}) {
 
   /**
    * Cierra la sesión y vuelve a la pantalla de ingreso (recarga la página
-   * para no dejar datos de la sesión en memoria).
-   * @param {'salir' | 'inactividad' | 'cierre'} [motivo]
+   * para no dejar datos de la sesión ni la llave del PC en memoria).
+   * @param {'salir' | 'inactividad' | 'cierre' | 'bloqueo'} [motivo]
    */
   async function logout(motivo = 'salir') {
-    ctx.flushAutosave?.();
+    await ctx.flushAutosave?.();
+    ctx.dirty = false;
     await session.logout(motivo);
-    setTimeout(() => location.reload(), 150);
+    await store.flush();
+    location.reload();
   }
 
   /* ------------------------------------------------ registro de accesos */
@@ -432,14 +435,20 @@ export function createAccountsController(ctx, { vault } = {}) {
   async function confirmActivate(p) {
     const ok = await uiConfirm({
       title: 'Activar cuentas de usuario',
-      message: `Desde ahora, en todos los PC se entrará con RUT, clave y Google Authenticator, y la contraseña del equipo dejará de servir para sincronizar.\n\nTu cuenta de administrador: ${formatRut(p.rut)}. Tu clave inicial es tu RUT sin dígito verificador (${rutBody(p.rut)}); al entrar te pedirá crear tu clave y escanear el código QR.\n\nGuarda la contraseña del equipo: sigue siendo la llave de respaldo de los datos.`,
+      message: `Desde ahora, en todos los PC se entrará con RUT, clave y Google Authenticator, y la contraseña del equipo dejará de servir para sincronizar.\n\nTu cuenta de administrador: ${formatRut(p.rut)}. Se generará una clave temporal aleatoria de un solo uso (vence en ${INITIAL_PASSWORD_HOURS} horas); al entrar te pedirá crear tu clave personal y escanear el código QR.\n\nGuarda la contraseña del equipo: sigue siendo la llave de respaldo de los datos.`,
       tone: 'warn',
       okLabel: 'Activar',
     });
     if (!ok) return;
     try {
-      await session.activate(p);
-      await uiAlert({ title: 'Cuentas activadas', message: 'Entra ahora con tu RUT y tu clave inicial.', tone: 'ok' });
+      const { tempPassword } = await session.activate(p);
+      await uiCopy({
+        title: 'Cuentas activadas',
+        message: `Copia o anota esta clave temporal de un solo uso para entrar con tu RUT (${formatRut(p.rut)}). Vence en ${INITIAL_PASSWORD_HOURS} horas y no se volverá a mostrar:`,
+        copyText: tempPassword,
+        tone: 'ok',
+        okLabel: 'Ya la guardé, continuar',
+      });
       location.reload();
     } catch (e) {
       uiAlert({ title: 'No se pudieron activar las cuentas', message: errorMessage(e), tone: 'danger' });
@@ -615,6 +624,7 @@ export function createAccountsController(ctx, { vault } = {}) {
         ui.serverOn = activas;
         if (activas) session.markOn();
         if (activas && !session.user && !ui.showing) show();
+        ctx.emit(TOPICS.CUENTA);
         render();
       })
       .catch(() => {});
@@ -627,6 +637,13 @@ export function createAccountsController(ctx, { vault } = {}) {
     render,
     event,
     changeMyPassword,
+    acceptConfidentiality: async (version) => {
+      const res = await session.acceptConfidentiality(version);
+      ctx.emit(TOPICS.CUENTA);
+      render();
+      return res;
+    },
+    rotateTeamKey: (o) => session.rotateTeamKey(o),
     token: session.token,
     ensureToken: session.ensureToken,
     requireToken: session.requireToken,

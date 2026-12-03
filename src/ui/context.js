@@ -11,7 +11,7 @@
  * (ui/practice.js) y para recordar cosas de la pestaña (sesión, sección abierta).
  */
 import { APP, ESPECIALIDAD } from '../config/catalogs.js';
-import { blankRecord, normalizeRecord } from '../core/record.js';
+import { blankRecord, normalizeRecord, activeRecords } from '../core/record.js';
 import { buildNote, filterRecords } from '../specialties/activa/index.js';
 import { StorageError } from '../storage/store.js';
 import { stampChanges } from '../core/merge.js';
@@ -49,6 +49,7 @@ const AUTOSAVE_MS = 1200;
  * @property {() => void} start
  * @property {() => void} schedule sincroniza pronto (agrupa cambios seguidos)
  * @property {() => Promise<{got: number} | {error: string} | undefined>} syncNow
+ * @property {() => Promise<void>} reencryptCloud
  * @property {(passphrase: string) => Promise<SyncActivation | undefined>} activate
  * @property {() => void} deactivate
  * @property {boolean} enabled
@@ -131,7 +132,7 @@ export function createContext(store, templateB64) {
     /** Pestaña visible (id de su sección: 't-reg', 't-at'…). @type {string} */
     currentTab: 't-reg',
 
-    filtered: () => filterRecords(ctx.records, ctx.filter),
+    filtered: () => filterRecords(activeRecords(ctx.records), ctx.filter),
     templateBytes: () => (templateCache ||= base64ToBytes(templateB64)),
     pdfOptions: () => ({ flatten: !!ctx.settings.pdfFlatten, footer: !!ctx.settings.pdfFooter }),
     note: (/** @type {import('../domain').Atencion} */ rec) => buildNote(rec, ctx.procs, { pie: ctx.settings.notaPie }),
@@ -147,10 +148,12 @@ export function createContext(store, templateB64) {
     showSettings: (/** @type {string} */ _selector) => /** @type {HTMLElement | null} */ (null),
     /** Cuentas con nombre (lo asigna usersView.js; solo administradores). @type {() => Promise<import('./usersView.js').UsuarioVista[]>} */
     loadAccountUsers: async () => [],
+    /** Abre el historial completo de accesos de un paciente sin tope de 62 días (lo asigna auditView.js; M-11). @type {(pacienteId: string) => Promise<void>} */
+    openPatientAudit: async () => {},
     /** Aplica los permisos de la sesión a la interfaz (lo asigna main.js; ver permissionsView.js). */
     applyPermissions: /** @type {() => void} */ (() => {}),
-    /** Bloqueo con PIN (lo asigna lock.js). */
-    lock: /** @type {{lock: (o?: {broadcast?: boolean}) => void, render: () => void, whenUnlocked: (fn: () => void) => void, state: {enabled: boolean, minutes: number, locked: boolean}} | null} */ (
+    /** Bloqueo por inactividad / PIN (lo asigna lock.js). */
+    lock: /** @type {{lock: (o?: {broadcast?: boolean, reason?: 'bloqueo' | 'inactividad'}) => void, render: () => void, whenUnlocked: (fn: () => void) => void, state: {enabled: boolean, minutes: number, locked: boolean}} | null} */ (
       null
     ),
     /** Ficha abierta en la pestaña Pacientes (null: la lista). @type {string | null} */
@@ -236,10 +239,10 @@ export function createContext(store, templateB64) {
         if (ctx.dirty) void app.save({ auto: true });
       }, AUTOSAVE_MS);
     },
-    /** Guarda ya lo pendiente (al ocultar o cerrar la página). */
+    /** Guarda ya lo pendiente (al ocultar, bloquear o cerrar la página). */
     flushAutosave() {
       clearTimeout(autosaveTimer);
-      if (ctx.dirty) void app.save({ auto: true });
+      return ctx.dirty ? app.save({ auto: true }) : Promise.resolve(false);
     },
 
     /** Anuncia un cambio (ver ui/events.js): las vistas suscritas se re-dibujan una vez. */

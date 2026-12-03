@@ -20,6 +20,7 @@ export function downloadReceta(ctx, rec, anchor) {
     initial,
     anchor,
     id: rec.id,
+    auditEvent: 'formulario.receta',
     remember: (values, previous) => ctx.rememberForm(rec, 'receta', previous, values),
     validate: validateReceta,
     build: (values) => buildRecetaPdf(base64ToBytes(templateB64), values),

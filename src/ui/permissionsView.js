@@ -14,26 +14,23 @@
  */
 import { can, PERMISSIONS } from '../core/permissions.js';
 import { isAttended } from '../core/patient.js';
+import { isVoidedRecord } from '../core/record.js';
+import { isClosedRecord } from '../core/fields.js';
 import { $, toast } from './dom.js';
 
-/** Zonas de la atención que siguen activas en solo lectura (abrir adjuntos, historial, atenciones anteriores, estado vacío). */
-const READ_ONLY_KEEP = ['#attCard', '#histCard', '#patPrev', '.toolbar', '#atEmpty'];
+/** Zonas de la atención que siguen activas en solo lectura (adjuntos, historial, adendas, ciclo de vida, barra superior). */
+const READ_ONLY_KEEP = ['#attCard', '#histCard', '#patPrev', '.toolbar', '#atEmpty', '#atLifecycle', '#addendaCard'];
 
 /** @param {import('./context.js').AppContext} ctx */
 const user = (ctx) => ctx.accounts?.user || null;
 
-/** Aplica los permisos de la persona en la sesión a la interfaz. @param {import('./context.js').AppContext} ctx */
-export function applyPermissions(ctx) {
-  const u = user(ctx);
-  const edit = can(u, PERMISSIONS.EDITAR_CLINICO);
-  const settings = can(u, PERMISSIONS.AJUSTES);
-  document.body.classList.toggle('perm-solo-lectura', !edit);
-  document.body.classList.toggle('perm-sin-ajustes', !settings);
+/** Habilita o bloquea controles del formulario de atención según `editable`. @param {boolean} editable */
+function setFormEditable(editable) {
   const form = document.getElementById('t-at');
   const controls = form ? [...form.querySelectorAll('input, textarea, select, button')] : [];
   for (const el of /** @type {(HTMLInputElement | HTMLButtonElement)[]} */ (controls)) {
     if (READ_ONLY_KEEP.some((s) => el.closest(s))) continue;
-    if (!edit) {
+    if (!editable) {
       if (!el.disabled) el.dataset.roDisabled = '1';
       el.disabled = true;
     } else if (el.dataset.roDisabled) {
@@ -41,9 +38,29 @@ export function applyPermissions(ctx) {
       delete el.dataset.roDisabled;
     }
   }
-  $('#roBanner').hidden = edit;
+}
+
+/** Aplica los permisos de la persona en la sesión a la interfaz. @param {import('./context.js').AppContext} ctx */
+export function applyPermissions(ctx) {
+  const u = user(ctx);
+  const roleEdit = can(u, PERMISSIONS.EDITAR_CLINICO);
+  const canSeeClinical = can(u, PERMISSIONS.VER_CLINICO);
+  const voided = isVoidedRecord(ctx.rec);
+  const closed = isClosedRecord(ctx.rec);
+  const edit = roleEdit && !voided && !closed;
+  const settings = can(u, PERMISSIONS.AJUSTES);
+  document.body.classList.toggle('perm-solo-lectura', !roleEdit);
+  document.body.classList.toggle('perm-sin-ajustes', !settings);
+  document.getElementById('atWork')?.classList.toggle('voided-ro', voided);
+  document.getElementById('atWork')?.classList.toggle('closed-ro', closed);
+  setFormEditable(edit);
+  $('#attCard').hidden = !canSeeClinical;
+  $('#roBanner').hidden = roleEdit || voided;
   $('#bForms').hidden = !ctx.hasClinicalForms;
   $('#bForms').disabled = !edit;
+  $('#bClose').disabled = !edit || !ctx.rec.id;
+  $('#bAddendum').disabled = !roleEdit || voided || !ctx.rec.id;
+  $('#bEloisa').disabled = voided || !ctx.rec.id;
   document.body.classList.toggle('has-forms', ctx.hasClinicalForms);
 }
 
@@ -76,6 +93,8 @@ export function guardActions(ctx) {
   wrap('rememberForm', PERMISSIONS.EDITAR_CLINICO);
   wrap('addAttachments', PERMISSIONS.EDITAR_CLINICO);
   wrap('deleteAttachment', PERMISSIONS.EDITAR_CLINICO);
+  wrap('closeCurrentRecord', PERMISSIONS.EDITAR_CLINICO);
+  wrap('addAddendumToCurrent', PERMISSIONS.EDITAR_CLINICO);
   // Quitar de la lista a alguien aún no atendido (un ingreso por error) es parte del ingreso.
   wrap('deleteRecord', PERMISSIONS.EDITAR_CLINICO, (id) => {
     const r = ctx.records.find((x) => x.id === id);

@@ -167,6 +167,11 @@ export function createSyncApi({
      * @type {(ids: string[]) => Promise<{purged?: string[]}>}
      */
     purge: (ids) => call('purge', { ids }),
+    /**
+     * Limpia un espacio cifrado antes de re-subir bajo una llave K nueva (solo admin, M-12).
+     * @type {() => Promise<{deleted?: number}>}
+     */
+    clearSpace: () => call('clear_space', {}),
   };
   return api;
 }

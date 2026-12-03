@@ -2,6 +2,8 @@
  * Nota clínica ORL en texto plano, para copiar y pegar en la ficha electrónica.
  */
 import { fmtDate, doctorName } from '../../core/format.js';
+import { formatAddendaLines } from '../../core/lifecycle.js';
+import { consentLines } from '../../core/consent.js';
 import { SEXOS } from '../../config/catalogs.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, examFindings, actionsList } from './clinica.js';
 
@@ -32,8 +34,13 @@ const titleLine = (f) => 'ATENCIÓN OTORRINOLARINGOLÓGICA – RONDAS Y OPERATIV
 /** Líneas de cierre (seguimiento y alta), solo las que hay. @param {Record<string, string>} f @returns {string[]} */
 const closingLines = (f) => [t(f.seguimiento) && 'Seguimiento: ' + t(f.seguimiento), t(f.alta) && 'Alta: ' + t(f.alta)].filter(Boolean);
 
-/** Firma: nombre del médico y su RUT si lo hay. @param {Record<string, string>} f */
-const signature = (f) => doctorName(f.medico_nombre) + (t(f.medico_rut) ? ' – RUT ' + t(f.medico_rut) : '');
+/** Firma: nombre del médico, RUT y especialidad si los hay. @param {Record<string, string>} f */
+const signature = (f) =>
+  [doctorName(f.medico_nombre), t(f.medico_rut) && 'RUT ' + t(f.medico_rut), t(f.medico_especialidad)].filter(Boolean).join(' – ');
+
+/** Fecha y (si existe) hora clínica en Rapa Nui. @param {Record<string, string>} f */
+const dateLine = (f) =>
+  [fmtDate(f.fecha_atencion), t(f.hora_atencion) && `${t(f.hora_atencion)} (hora Rapa Nui)`].filter(Boolean).join(' ');
 
 /**
  * @param {import('../../domain').Atencion} rec registro de atención
@@ -51,7 +58,7 @@ export function buildNote(rec, procs, opts = {}) {
   const list = (title, lines) => lines.length && section(title, lines);
 
   L.push(titleLine(f));
-  if (f.fecha_atencion) L.push('Fecha: ' + fmtDate(f.fecha_atencion));
+  if (f.fecha_atencion) L.push('Fecha: ' + dateLine(f));
   const paciente = patientParts(f);
   if (paciente.length) L.push('Paciente: ' + paciente.join(' | '));
 
@@ -83,6 +90,8 @@ export function buildNote(rec, procs, opts = {}) {
   list('PLAN E INDICACIONES:', [t(f.plan)].filter(Boolean));
   const cierre = closingLines(f);
   if (cierre.length) section(cierre[0], cierre.slice(1));
+  list('CONSENTIMIENTO INFORMADO:', consentLines(rec));
+  list('ADENDAS CLÍNICAS:', formatAddendaLines(rec));
   if (t(f.medico_nombre)) section(signature(f));
   if (opts.pie) L.push(opts.pie);
 

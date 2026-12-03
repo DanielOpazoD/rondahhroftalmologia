@@ -14,6 +14,7 @@ import {
   THUMB_MAX_CHARS,
 } from '../../core/attachments.js';
 import { attachmentAuditEntry } from '../../core/audit.js';
+import { isVoidedRecord } from '../../core/record.js';
 import { clock } from '../../core/clock.js';
 import { toast } from '../dom.js';
 import { uiConfirm, uiAlert } from '../modal.js';
@@ -76,6 +77,42 @@ export function attachmentActions(ctx, store) {
     return null;
   };
 
+  /**
+   * Valida, comprime (si es imagen) y guarda un solo archivo adjunto.
+   * @param {string} atencionId
+   * @param {File} file
+   * @returns {Promise<boolean>}
+   */
+  async function attachOne(atencionId, file) {
+    const prepared = await prepareFile(file);
+    const problem = addProblem(store.loadAttachments(atencionId), prepared.bytes.length);
+    if (problem) {
+      uiAlert({ title: `No se adjuntó «${safeFileName(file.name)}»`, message: problem, tone: 'warn' });
+      return false;
+    }
+    const miniatura = await thumbnailOf(prepared);
+    const now = clock.tick();
+    const meta = normalizeAttachment({
+      ...(miniatura ? { miniatura } : {}),
+      id: newAttachmentId(now),
+      atencionId,
+      nombre: prepared.nombre,
+      tipo: prepared.tipo || 'application/octet-stream',
+      tamano: prepared.bytes.length,
+      sha256: await sha256Hex(prepared.bytes),
+      created: now,
+      updated: now,
+    });
+    if (!meta) return false;
+    // Primero el contenido (se espera a que quede escrito), después los metadatos.
+    await store.saveAttachmentData(meta.id, prepared.bytes);
+    ctx.persist(() => {
+      store.saveAttachments([meta]);
+      audit(atencionId, meta.id, meta.nombre, true);
+    });
+    return true;
+  }
+
   return {
     /**
      * Adjunta archivos a la atención abierta. Si aún no está guardada, la
@@ -83,7 +120,7 @@ export function attachmentActions(ctx, store) {
      * @param {File[]} files
      */
     async addAttachments(files) {
-      if (!files.length) return;
+      if (!files.length || isVoidedRecord(ctx.rec)) return;
       if (!store.supportsAttachments()) {
         uiAlert({ title: 'Adjuntos no disponibles', message: 'Este navegador no permite guardar archivos (sin IndexedDB).', tone: 'warn' });
         return;
@@ -91,35 +128,7 @@ export function attachmentActions(ctx, store) {
       const atencionId = await ensureSaved();
       if (!atencionId) return;
       let added = 0;
-      for (const file of files) {
-        const prepared = await prepareFile(file);
-        const problem = addProblem(store.loadAttachments(atencionId), prepared.bytes.length);
-        if (problem) {
-          uiAlert({ title: `No se adjuntó «${safeFileName(file.name)}»`, message: problem, tone: 'warn' });
-          continue;
-        }
-        const miniatura = await thumbnailOf(prepared);
-        const now = clock.tick();
-        const meta = normalizeAttachment({
-          ...(miniatura ? { miniatura } : {}),
-          id: newAttachmentId(now),
-          atencionId,
-          nombre: prepared.nombre,
-          tipo: prepared.tipo || 'application/octet-stream',
-          tamano: prepared.bytes.length,
-          sha256: await sha256Hex(prepared.bytes),
-          created: now,
-          updated: now,
-        });
-        if (!meta) continue;
-        // Primero el contenido (se espera a que quede escrito), después los metadatos.
-        await store.saveAttachmentData(meta.id, prepared.bytes);
-        ctx.persist(() => {
-          store.saveAttachments([meta]);
-          audit(atencionId, meta.id, meta.nombre, true);
-        });
-        added++;
-      }
+      for (const file of files) if (await attachOne(atencionId, file)) added++;
       if (added) {
         ctx.emit(TOPICS.ADJUNTOS);
         ctx.sync?.schedule();
@@ -184,6 +193,8 @@ export function attachmentActions(ctx, store) {
     async deleteAttachment(id) {
       const meta = store.getAttachment(id);
       if (!meta) return;
+      const parent = ctx.records.find((r) => r.id === meta.atencionId);
+      if (isVoidedRecord(parent)) return;
       const ok = await uiConfirm({
         title: 'Eliminar adjunto',
         message: `Se eliminará «${meta.nombre}»${ctx.sync?.enabled ? ' en todos los equipos' : ''}. No se puede deshacer.`,

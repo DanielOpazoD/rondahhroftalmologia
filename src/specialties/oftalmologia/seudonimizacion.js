@@ -99,7 +99,7 @@ export function anonymizeRecords(records, procs, options) {
     const pk = patientKey(r);
     const codigo = pseudonym(secret, pk.key, 'P');
     const medicoKey = rutKey(f.medico_rut) || normalizeText(f.medico_nombre);
-    const names = [f.paciente_nombre, f.medico_nombre].filter(Boolean);
+    const names = [f.paciente_nombre, f.consentimiento_representante, f.medico_nombre].filter(Boolean);
     /** @param {string | undefined} v */
     const txt = (v) => (opt.texto === 'excluir' ? undefined : scrubText((v || '').trim(), { names }) || undefined);
 

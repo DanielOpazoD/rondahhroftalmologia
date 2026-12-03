@@ -50,6 +50,7 @@ const REQUIRED_FUNCTIONS = [
   'computeStats',
   'sortedEntries',
   'ageGroupLabels',
+  'statsAggregateWorkbook',
   'statsWorkbook',
   'anonymizeRecords',
   'anonymizedJson',

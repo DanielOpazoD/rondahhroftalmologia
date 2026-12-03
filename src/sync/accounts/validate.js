@@ -12,11 +12,11 @@ import { isObject } from '../crypto.js';
 /** @typedef {{sal: string, iter: number, acceso: string, envuelta: Sellado}} Credenciales  de una clave, calculadas en el PC */
 /**
  * Alta de una cuenta, validada. `rut` es un RUT válido (accountRut lo normaliza).
- * @typedef {Credenciales & {id: string, rut: unknown, rol: string, perfil: Sellado, admin?: unknown}} AltaCuenta
+ * @typedef {Credenciales & {id: string, rut: unknown, rol: string, perfil: Sellado, admin?: unknown, expiraEn?: number | null}} AltaCuenta
  */
 /** @typedef {{rut: unknown, acceso: string}} Ingreso  cuerpo de `entrar`, validado */
 /** @typedef {'activo' | 'desactivado'} EstadoCuenta */
-/** @typedef {{rol?: string, admin?: boolean, estado?: EstadoCuenta, perfil?: Sellado}} CambiosCuenta */
+/** @typedef {{rol?: string, admin?: boolean, estado?: EstadoCuenta, perfil?: Sellado, expiraEn?: number | null}} CambiosCuenta */
 /**
  * Evento de lectura informado por la app, ya validado.
  * @typedef {{ev: string, obj: string | undefined, n: number | undefined, at: number | undefined, off: true | undefined}} EventoCliente
@@ -25,14 +25,35 @@ import { isObject } from '../crypto.js';
 /** Eventos que puede informar la app (los demás los registra el servidor). */
 export const CLIENT_EVENTS = Object.freeze([
   'ficha.ver',
+  'ficha.copia_paciente',
+  'paciente.crear',
+  'paciente.editar',
+  'paciente.unir',
+  'paciente.eliminar',
+  'paciente.bloquear',
+  'paciente.desbloquear',
   'atencion.ver',
   'atencion.pdf',
   'atencion.nota',
+  'atencion.cerrar',
+  'atencion.adenda',
+  'atencion.eloisa',
+  'atencion.anular',
+  'atencion.eliminar',
+  'formulario.ges',
+  'formulario.ipd',
+  'formulario.receta',
   'adjunto.ver',
   'exportar.excel',
+  'exportar.nominal',
   'exportar.seudonimizado',
   'exportar.pdfs',
   'exportar.correspondencia',
+  'auditoria.exportar',
+  'auditoria.paciente',
+  'arsop.crear',
+  'arsop.resolver',
+  'operativo.purgar',
   'respaldo.descargar',
   'respaldo.importar',
   'sesion.bloqueo',
@@ -49,7 +70,7 @@ export const HEX64 = /^[0-9a-f]{64}$/;
 const ID_RE = /^[A-Za-z0-9_:.-]{1,80}$/;
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const ROLE_KEYS = ROLES.map((r) => r.key);
-const LOGOUT_REASONS = Object.freeze(['salir', 'inactividad', 'cierre']);
+const LOGOUT_REASONS = Object.freeze(['salir', 'inactividad', 'cierre', 'bloqueo']);
 const STATES = /** @type {readonly EstadoCuenta[]} */ (Object.freeze(['activo', 'desactivado']));
 
 /**
@@ -108,6 +129,9 @@ export const isCredentials = (c) =>
  */
 export const isLogin = (b) => Boolean(accountRut(b.rut)) && typeof b.acceso === 'string' && HEX64.test(b.acceso);
 
+/** Fecha de vencimiento opcional de cuenta temporal (null o epoch ms positivo). @param {unknown} v @returns {v is number | null} */
+const isExpiry = (v) => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v > 0);
+
 /**
  * Validación común de un alta (crear una cuenta o el primer administrador).
  * @param {unknown} b
@@ -118,12 +142,13 @@ export function newAccountData(b) {
   if (!accountRut(b.rut)) return { error: 'RUT inválido' };
   if (!oneOf(ROLE_KEYS, b.rol)) return { error: 'Profesión inválida' };
   if (!isSealed(b.perfil)) return { error: 'Perfil inválido' };
+  if (b.expiraEn !== undefined && !isExpiry(b.expiraEn)) return { error: 'Fecha de vencimiento inválida' };
   if (!isCredentials(b)) return { error: 'Credenciales inválidas' };
   return { alta: /** @type {AltaCuenta} */ (b) };
 }
 
 /**
- * Cambios pedidos a una cuenta (profesión, administrador, estado, perfil), validados.
+ * Cambios pedidos a una cuenta (profesión, administrador, estado, perfil, vencimiento), validados.
  * @param {Record<string, unknown>} b
  * @returns {{changes: CambiosCuenta} | {error: string}}
  */
@@ -142,6 +167,10 @@ export function accountChanges(b) {
   if (b.perfil !== undefined) {
     if (!isSealed(b.perfil)) return { error: 'Perfil inválido' };
     changes.perfil = b.perfil;
+  }
+  if (b.expiraEn !== undefined) {
+    if (!isExpiry(b.expiraEn)) return { error: 'Fecha de vencimiento inválida' };
+    changes.expiraEn = b.expiraEn;
   }
   return { changes };
 }
@@ -177,21 +206,74 @@ export function clientEvent(e, t) {
   return { ev: e.ev, obj: e.obj, n: eventCount(e.n), at: eventTime(e.at, t), off: e.off === true ? true : undefined };
 }
 
+/** Parsea una marca de fecha (ms o AAAA-MM-DD) para auditoría. @param {string | null} v @param {boolean} end */
+const parseAuditBound = (v, end) => (/^\d{10,16}$/.test(v || '') ? Number(v) : Date.parse(v || '') + (end ? DAY_MS - 1 : 0));
+
+/** Valida límites del rango de auditoría. @param {number} desde @param {number} hasta @param {boolean} unlimited */
+const validAuditBounds = (desde, hasta, unlimited) =>
+  Number.isFinite(desde) &&
+  Number.isFinite(hasta) &&
+  desde >= 0 &&
+  hasta >= desde &&
+  (unlimited || (hasta - desde) / DAY_MS <= MAX_AUDIT_DAYS);
+
 /**
  * Rango pedido para la auditoría, en ms. Acepta ms (inicio y fin del día
  * LOCAL del PC: el servidor guarda por día UTC y en Rapa Nui, de tarde, ya es
  * el día siguiente en UTC) o AAAA-MM-DD (días UTC completos).
- * @param {URLSearchParams} q @param {number} t
+ * Con `unlimited: true` (consulta histórica filtrada por paciente, M-11) no
+ * aplica el tope de 62 días y permite omitir fechas (todo el historial).
+ * @param {URLSearchParams} q @param {number} t @param {boolean} [unlimited]
  * @returns {{desde: number, hasta: number} | null}
  */
-export function auditRange(q, t) {
-  /** @param {string | null} v @param {boolean} end */
-  const when = (v, end) => (/^\d{10,16}$/.test(v || '') ? Number(v) : Date.parse(v || '') + (end ? DAY_MS - 1 : 0));
-  const desde = when(q.get('desde'), false);
-  const hasta = q.get('hasta') ? when(q.get('hasta'), true) : t;
-  const ok = Number.isFinite(desde) && Number.isFinite(hasta) && hasta >= desde && (hasta - desde) / DAY_MS <= MAX_AUDIT_DAYS;
-  return ok ? { desde, hasta } : null;
+export function auditRange(q, t, unlimited = false) {
+  const rawDesde = q.get('desde');
+  const rawHasta = q.get('hasta');
+  if (unlimited && !rawDesde && !rawHasta) return { desde: 0, hasta: t };
+  const desde = rawDesde ? parseAuditBound(rawDesde, false) : unlimited ? 0 : NaN;
+  const hasta = rawHasta ? parseAuditBound(rawHasta, true) : t;
+  return validAuditBounds(desde, hasta, unlimited) ? { desde, hasta } : null;
 }
+
+/**
+ * Filtro opcional `?obj=<id1,id2,...>` para auditoría histórica por paciente (M-11).
+ * Devuelve `null` si no viene, `'invalid'` si es inválido o la lista de IDs (1..40).
+ * @param {URLSearchParams} q
+ * @returns {string[] | null | 'invalid'}
+ */
+export function auditObjectIds(q) {
+  const raw = q.get('obj');
+  if (raw === null || raw === '') return null;
+  const parts = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!parts.length || parts.length > 40 || !parts.every((id) => ID_RE.test(id))) return 'invalid';
+  return parts;
+}
+
+/** Versión del aviso de privacidad / deber de reserva (M-10). @param {Record<string, unknown>} b @returns {b is {version: string}} */
+export const isConfidentialityBody = (b) => typeof b.version === 'string' && /^[A-Za-z0-9._-]{3,32}$/.test(b.version);
+
+/** Migración transparente de iteraciones PBKDF2 (M-12). @param {Record<string, unknown>} b @returns {b is Credenciales & {accesoActual: string}} */
+export const isMigrateIterBody = (b) => typeof b.accesoActual === 'string' && HEX64.test(b.accesoActual) && isCredentials(b);
+
+/** Elemento de cuenta al rotar la llave del equipo `K` (M-12). @param {unknown} x @returns {x is Credenciales & {id: string, perfil: Sellado}} */
+const isRotatedAccountItem = (x) => isObject(x) && isUserId(x.id) && isSealed(x.perfil) && isCredentials(x);
+
+/** Cuerpo de `rotar_equipo` (M-12). @param {Record<string, unknown>} b @returns {b is {accesoActual: string, adminEnvuelta: Sellado, adminPerfil: Sellado, cuentas: (Credenciales & {id: string, perfil: Sellado})[]}} */
+export const isRotateTeamBody = (b) =>
+  typeof b.accesoActual === 'string' &&
+  HEX64.test(b.accesoActual) &&
+  isSealed(b.adminEnvuelta) &&
+  isSealed(b.adminPerfil) &&
+  Array.isArray(b.cuentas) &&
+  b.cuentas.length <= 500 &&
+  b.cuentas.every(isRotatedAccountItem);
 
 /**
  * ¿Tiene la forma del contenido de un token de sesión? (la firma la verifica secrets.js)

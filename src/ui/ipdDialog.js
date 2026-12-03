@@ -37,6 +37,7 @@ export function downloadIpd(ctx, rec, anchor) {
     initial,
     anchor,
     id: rec.id,
+    auditEvent: 'formulario.ipd',
     remember: (values, previous) => ctx.rememberForm(rec, 'ipd', previous, values),
     validate: validateIpd,
     build: (values) => buildIpdPdf(base64ToBytes(templateB64), values),

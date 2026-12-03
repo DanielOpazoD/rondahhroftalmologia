@@ -1,5 +1,23 @@
 # Cambios
 
+## 2.43.0 — 2026-12-03
+
+### Cumplimiento normativo (Ley N° 20.584 · DS N° 41 · Ley N° 21.719) — Fases 0, 1 y 2 (`M-01` a `M-13`)
+- **Fase 0 (`M-01` a `M-05`) — Integridad clínica, cifrado de respaldos y auditoría:**
+  - **Anulación lógica auditable (`M-01`):** las atenciones clínicas se anulan con motivo obligatorio (≥ 4 caracteres), conservando trazabilidad en solo lectura y sello `[ANULADA]` en PDF, excluidas de duplicados y estadística.
+  - **Respaldos cifrados y minimización (`M-02`):** respaldos JSON/ZIP cifrados por defecto con AES-256-GCM y clave de respaldo; Excel de reportes agregado por defecto sin columnas nominales (nómina reservada a usuarios clínicos/administradores).
+  - **Auditoría y bloqueo (`M-04`, `M-05`):** registro de errores cifrado y sanitizado (`oft_errores_v1`), cola offline de hasta 5.000 eventos de auditoría con IDs opacos (`h_…`), y envío previo de eventos antes de revocar sesión por bloqueo/inactividad.
+- **Fase 1 (`M-06` a `M-09`) — Ciclo de vida hacia Eloísa, hora clínica, consentimiento y portabilidad:**
+  - **Cierre clínico, adendas y purga controlada (`M-06`):** cierre inmutable de atenciones con adendas fechadas y firmadas, conciliación con folio Eloísa y purga controlada (solo atenciones volcadas a Eloísa) con Acta de Purga verificable por SHA-256 minimizada.
+  - **Hora clínica y especialidad profesional (`M-07`):** hora de atención en zona horaria `Pacific/Easter` (Rapa Nui) y especialidad del profesional (propagada a IPD, nota y PDF).
+  - **Consentimiento y rechazo informado (`M-08`):** alerta ante procedimientos con riesgo sin registro y sección dedicada en nota y PDF (Ley 20.584 Arts. 14–16).
+  - **Expediente íntegro y vencimiento de cuentas (`M-09`):** descarga ZIP portable por paciente (`00_indice_expediente.txt`, `01_expediente_portable.json`, PDFs y adjuntos) y fecha de expiración opcional (`expiraEn`) para profesionales de ronda.
+- **Fase 2 (`M-10` a `M-13`) — Transparencia, derechos ARSOP, segregación criptográfica y alertas:**
+  - **Aviso de Transparencia Art. 14 ter y Deber de Reserva (`M-10`):** accesible antes del ingreso y en Ajustes, con registro auditable de aceptación del compromiso de confidencialidad.
+  - **Módulo ARSOP (30 días), bloqueo temporal y auditoría histórica (`M-11`):** gestión de solicitudes ARSOP sincronizadas vía CRDT con alerta de plazo de 30 días corridos, bandera de bloqueo temporal de tratamiento (excluye exportaciones seudonimizadas) y consulta histórica de accesos por paciente sin tope de 62 días (`?obj=…`).
+  - **Endurecimiento criptográfico y segregación en servidor (`M-12`):** segregación de roles en servidor (`*-adjuntos`, `purge` y `clear_space`), soporte de secretos separados (`ACCOUNTS_SERVER_SECRET`, `TOTP_ENC_KEY` con compatibilidad hacia atrás), PBKDF2-SHA256 a **600.000 iteraciones** con migración automática al entrar y rotación asistida de llave del equipo (`K`).
+  - **Alertas de brechas, topónimos locales y *k*-anonimato (`M-13`):** detección automática de anomalías en auditoría (Art. 14 sexies), ocultamiento de topónimos locales de Rapa Nui en `scrubText` y advertencia de *k*-anonimato (`k < 5`) en seudonimización.
+
 ## 2.42.0 — 2026-12-02
 
 ### Interfaz más compacta y flujo simplificado desde Pacientes

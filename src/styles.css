@@ -3004,11 +3004,76 @@
   /* ------------------------------------------------ permisos y bloqueo */
   /* Permisos por rol (ui/permissionsView.js): controles que la persona no puede usar. */
   body.perm-solo-lectura [data-perm~='clinico'],
-  body.perm-sin-ajustes [data-perm~='ajustes'] {
+  body.perm-sin-ajustes [data-perm~='ajustes'],
+  #atWork.voided-ro #bSave,
+  #atWork.voided-ro #attAdd,
+  #atWork.voided-ro #attList [data-a='del'],
+  #atWork.closed-ro #bSave {
     display: none;
   }
-  /* Bloqueado: nada fuera de la pantalla de bloqueo se ve (ni se imprime: capa print). */
-  html.locked body > :not(.lockdlg) {
+  .lifecyclebar {
+    margin: 0 0 7px;
+    padding: 6px 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    align-items: center;
+  }
+  .state.done {
+    color: var(--ok-text);
+    background: var(--ok-soft);
+  }
+  .voided-list {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+  }
+  .voided-list summary {
+    color: var(--mut);
+    font-size: var(--fs-sm);
+  }
+  .voided-list .plist {
+    margin-top: 6px;
+  }
+  .priv-sec {
+    margin: 10px 0;
+  }
+  .priv-sec h4 {
+    margin: 0 0 4px;
+    font-size: var(--fs-sm);
+  }
+  .priv-sec p {
+    margin: 0;
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+  }
+  .priv-pledge {
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    background: var(--bg-soft, #f4f7f9);
+    border: 1px solid var(--line);
+  }
+  .alertbox {
+    margin: 10px 0 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--warn-line, #e2b84a);
+    background: var(--warn-soft, #fff8e6);
+  }
+  .alertbox h3 {
+    margin: 0 0 6px;
+    font-size: var(--fs-sm);
+  }
+  .alertlist {
+    margin: 0;
+    padding-left: 18px;
+    font-size: var(--fs-sm);
+  }
+  .alertlist li {
+    margin: 4px 0;
+  }
+  /* Bloqueado: nada fuera de la pantalla de bloqueo o aviso público Art. 14 ter se ve (ni se imprime: capa print). */
+  html.locked body > :not(.lockdlg, .pubdlg) {
     visibility: hidden;
   }
 

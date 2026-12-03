@@ -25,6 +25,12 @@ export interface AttentionActions {
   /** Carga una atención guardada en el formulario (sin cambios pendientes). */
   loadIntoForm(r: Atencion): void;
   deleteRecord(id: string): Promise<void>;
+  /** Cierra clínicamente la atención actual (inmutable; admite adendas). */
+  closeCurrentRecord(): Promise<boolean>;
+  /** Abre el diálogo para agregar una adenda clínica fechada y firmada. */
+  addAddendumToCurrent(): void;
+  /** Abre el diálogo para marcar la atención actual como volcada a Eloísa. */
+  markCurrentEloisa(): void;
 }
 
 /** Fichas de pacientes: ingreso, unir, eliminar y editar (actions/patients.js). */
@@ -57,10 +63,11 @@ export interface CatalogActions {
   deleteCatalog(kind: 'medico' | 'operativo', id: string): void;
 }
 
-/** PDF, nota y clave de seudonimización (actions/outputs.js). */
+/** PDF, nota, expediente íntegro y clave de seudonimización (actions/outputs.js). */
 export interface OutputActions {
   downloadPdf(atencion: Atencion | AtencionEnBlanco, button: HTMLButtonElement): Promise<void>;
   copyNote(rec: Atencion | AtencionEnBlanco): Promise<void>;
+  exportPatientDossier(pacienteId: string, button: HTMLButtonElement): Promise<void>;
   ensureSecret(): string;
 }
 
@@ -91,11 +98,25 @@ export interface AccountsService {
   /** Al abrir la app: recupera la sesión de la pestaña o muestra el ingreso. */
   start(): void;
   show(message?: string): void;
-  logout(motivo?: 'salir' | 'inactividad' | 'cierre'): Promise<void>;
+  logout(motivo?: 'salir' | 'inactividad' | 'cierre' | 'bloqueo'): Promise<void>;
   render(): void;
   /** Anota un evento en el registro de accesos (lectura de fichas, descargas…). */
   event(ev: string, obj?: string, extra?: { n?: number }): void;
   changeMyPassword(): void;
+  acceptConfidentiality(version?: string): Promise<{ ok: true; version: string; at: number }>;
+  rotateTeamKey(o: {
+    currentPassword: string;
+    newTeamKeyB64: string;
+    activeUsers: {
+      id: string;
+      nombre: string;
+      rut: string;
+      rol: string;
+      apellido_paterno?: string;
+      apellido_materno?: string;
+      nombres?: string;
+    }[];
+  }): Promise<{ actualizadas: number; issued: { id: string; nombre: string; rut: string; tempPassword: string }[] }>;
   token(): string | null;
   ensureToken(): Promise<string | null>;
   requireToken(): Promise<string>;

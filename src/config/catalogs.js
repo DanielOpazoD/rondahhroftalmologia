@@ -87,6 +87,7 @@ export const SEALED_KEYS = Object.freeze([
   STORAGE_KEYS.anonSecret,
   STORAGE_KEYS.notDuplicates,
   STORAGE_KEYS.accountEvents,
+  STORAGE_KEYS.errors,
   STORAGE_KEYS.attachmentsUploaded,
   STORAGE_KEYS.attachmentPurges,
   // Colecciones, si no hay IndexedDB (y las de versiones anteriores, antes de migrarlas).

@@ -2,6 +2,8 @@
  * Nota clínica en texto plano, para copiar y pegar en la ficha electrónica (Eloísa).
  */
 import { fmtDate, doctorName } from '../../core/format.js';
+import { formatAddendaLines } from '../../core/lifecycle.js';
+import { consentLines } from '../../core/consent.js';
 import { SEXOS } from '../../config/catalogs.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, eyeSummary, actionsList } from './clinica.js';
 
@@ -28,8 +30,13 @@ const titleLine = (f) => 'ATENCIÓN OFTALMOLÓGICA – RONDAS Y OPERATIVOS' + (t
 /** Un texto libre como líneas de una sección (ninguna si está vacío). @param {string | undefined} v */
 const textLines = (v) => (t(v) ? [t(v)] : []);
 
-/** Firma: nombre del médico y su RUT si lo hay. @param {Record<string, string>} f */
-const signature = (f) => doctorName(f.medico_nombre) + (t(f.medico_rut) ? ' – RUT ' + t(f.medico_rut) : '');
+/** Firma: nombre del médico, RUT y especialidad si los hay. @param {Record<string, string>} f */
+const signature = (f) =>
+  [doctorName(f.medico_nombre), t(f.medico_rut) && 'RUT ' + t(f.medico_rut), t(f.medico_especialidad)].filter(Boolean).join(' – ');
+
+/** Fecha y (si existe) hora clínica en Rapa Nui. @param {Record<string, string>} f */
+const dateLine = (f) =>
+  [fmtDate(f.fecha_atencion), t(f.hora_atencion) && `${t(f.hora_atencion)} (hora Rapa Nui)`].filter(Boolean).join(' ');
 
 /**
  * @param {import('../../domain').Atencion} rec registro de atención
@@ -52,7 +59,7 @@ export function buildNote(rec, procs, opts = {}) {
   const bullets = (/** @type {string[]} */ xs) => xs.map((x) => '- ' + x);
 
   L.push(titleLine(f));
-  add('Fecha: ', fmtDate(f.fecha_atencion));
+  add('Fecha: ', dateLine(f));
   add('Paciente: ', patientLine(f));
 
   const ant = antecedentsList(rec);
@@ -82,6 +89,8 @@ export function buildNote(rec, procs, opts = {}) {
     add('Seguimiento: ', f.seguimiento);
     add('Alta: ', f.alta);
   }
+  block('CONSENTIMIENTO INFORMADO:', consentLines(rec));
+  block('ADENDAS CLÍNICAS:', formatAddendaLines(rec));
   if (t(f.medico_nombre)) L.push('', signature(f));
   if (opts.pie) L.push(opts.pie);
 

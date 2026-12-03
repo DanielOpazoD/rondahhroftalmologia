@@ -3,11 +3,15 @@
  * con el registro en edición y lo refleja en pantalla (`sync`).
  */
 import { ANTECEDENTES, SOLICITADOS, DIAGNOSTICOS, TEXT_FIELDS, OJOS, coversEye, diagnosesList } from '../specialties/activa/index.js';
-import { formatRut, isIsoDate, fmtDateTime, fmtDate } from '../core/format.js';
+import { formatRut, isIsoDate, fmtDateTime, fmtDate, todayIso } from '../core/format.js';
 import { auditLabel, shortValue } from '../core/audit.js';
 import { patientIdFor, attentionsOf } from '../core/patient.js';
+import { CONSENT_FIELDS, CONSENT_STATES, consentStateLabel, needsConsentWarning } from '../core/consent.js';
 import { refreshRutMarks } from './rut.js';
-import { validateRecord, applyBirthDate, findDuplicate } from '../core/record.js';
+import { validateRecord, applyBirthDate, findDuplicate, isVoidedRecord } from '../core/record.js';
+import { isClosedRecord, isInEloisa } from '../core/fields.js';
+import { recordAddenda } from '../core/lifecycle.js';
+import { patientBlockState } from '../core/arsop.js';
 import { renderCatalogSelects } from './catalogView.js';
 import { initSexSelector, renderSexSelector } from './patientFields.js';
 import { refreshNames } from '../core/names.js';
@@ -53,10 +57,65 @@ export function hasActiveAttention(rec) {
   return Boolean(rec.id || rec.pacienteId || rec.f.paciente_nombre?.trim() || rec.f.paciente_rut?.trim());
 }
 
+/** Campos de plataforma adicionales (hora clínica y consentimiento informado). */
+const EXTRA_PLATFORM_FIELDS = ['hora_atencion', ...CONSENT_FIELDS];
+
+/** Rellena la lista de estados de consentimiento informado en Atención. */
+function populateConsentSelect() {
+  setHtml($('#consentimiento_estado'), html`${CONSENT_STATES.map((x) => html`<option value="${x.key}">${x.label}</option>`)}`);
+}
+
+/** Actualiza un campo clínico/propio de TEXT_FIELDS y recalcula nombre/edad. @param {AppContext} ctx @param {string} k @param {HTMLInputElement | HTMLSelectElement} target */
+function applySpecialtyField(ctx, k, target) {
+  ctx.rec.f[k] = target.value;
+  refreshNames(ctx.rec.f);
+  $('#paciente_nombre').value = ctx.rec.f.paciente_nombre || '';
+  const ageChanged = (k === 'paciente_fnac' || k === 'fecha_atencion') && applyBirthDate(ctx.rec);
+  if (k === 'paciente_fnac' && !isIsoDate(target.value)) $('#paciente_edad').readOnly = false;
+  ctx.changed({ silent: !ageChanged && k !== 'paciente_fnac' });
+}
+
+/** Actualiza un campo adicional de plataforma (hora o consentimiento). @param {AppContext} ctx @param {string} k @param {HTMLInputElement | HTMLSelectElement} target */
+function applyPlatformField(ctx, k, target) {
+  ctx.rec.f[k] = target.value;
+  if (k === 'consentimiento_estado' && (target.value === 'otorgado' || target.value === 'rechazado') && !ctx.rec.f.consentimiento_fecha) {
+    ctx.rec.f.consentimiento_fecha = ctx.rec.f.fecha_atencion || todayIso();
+    $('#consentimiento_fecha').value = ctx.rec.f.consentimiento_fecha;
+  }
+  renderConsent(ctx);
+  ctx.changed({ silent: true });
+}
+
+/** Maneja cambios en campos de texto / selectores de la atención. @param {AppContext} ctx @param {Event} e */
+function handleFieldEdit(ctx, e) {
+  const target = /** @type {HTMLInputElement | HTMLSelectElement} */ (e.target);
+  const k = target.id;
+  if (!k || k === 'paciente_sexo') return;
+  if (TEXT_FIELDS.includes(k)) applySpecialtyField(ctx, k, target);
+  else if (EXTRA_PLATFORM_FIELDS.includes(k)) applyPlatformField(ctx, k, target);
+}
+
+/** Actualiza alerta e insignia del módulo de consentimiento informado. @param {AppContext} ctx */
+function renderConsent(ctx) {
+  const alert = needsConsentWarning(editingOf(ctx), ctx.procs);
+  const banner = $('#consentAlert');
+  banner.hidden = !alert;
+  banner.textContent = alert;
+  const label = consentStateLabel(ctx.rec.f.consentimiento_estado);
+  const badge = $('#consentBadge');
+  badge.hidden = !label && !alert;
+  badge.textContent = label || (alert ? 'Pendiente' : '');
+  if (alert) $('#consentCard').open = true;
+}
+
 /** @param {AppContext} ctx */
 export function initAttentionView(ctx) {
   $('#atGoPatients').addEventListener('click', () => ctx.showTab('t-reg'));
   $('#remoteClose').addEventListener('click', () => ($('#remoteBanner').hidden = true));
+  $('#bClose').addEventListener('click', () => void ctx.closeCurrentRecord());
+  $('#bEloisa').addEventListener('click', () => ctx.markCurrentEloisa());
+  $('#bAddendum').addEventListener('click', () => ctx.addAddendumToCurrent());
+  populateConsentSelect();
   /**
    * @param {HTMLElement} el
    * @param {{key: string, label: string}[]} defs
@@ -147,19 +206,11 @@ export function initAttentionView(ctx) {
     ctx.changed({ silent: true });
   });
 
-  // Campos de texto: un solo listener delegado.
-  document.addEventListener('input', (e) => {
-    const target = /** @type {HTMLInputElement} */ (e.target);
-    const k = target.id;
-    if (TEXT_FIELDS.includes(k) && k !== 'paciente_sexo') {
-      ctx.rec.f[k] = target.value;
-      refreshNames(ctx.rec.f);
-      $('#paciente_nombre').value = ctx.rec.f.paciente_nombre || '';
-      // La edad se calcula sola desde la fecha de nacimiento.
-      const ageChanged = (k === 'paciente_fnac' || k === 'fecha_atencion') && applyBirthDate(ctx.rec);
-      if (k === 'paciente_fnac' && !isIsoDate(target.value)) $('#paciente_edad').readOnly = false;
-      ctx.changed({ silent: !ageChanged && k !== 'paciente_fnac' });
-    }
+  // Campos de texto y selectores de plataforma: listeners delegados.
+  document.addEventListener('input', (e) => handleFieldEdit(ctx, e));
+  document.addEventListener('change', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (t.tagName === 'SELECT' && EXTRA_PLATFORM_FIELDS.includes(t.id)) handleFieldEdit(ctx, e);
   });
   $('#dupJoin').addEventListener('click', () => ctx.joinExisting(dataOf($('#dupBanner'), 'id')));
   $('#paciente_rut').addEventListener('blur', (/** @type {FocusEvent} */ e) => {
@@ -202,6 +253,82 @@ const setPressed = (b, on) => {
   b.setAttribute('aria-pressed', String(on));
 };
 
+/** Aviso superior cuando la atención abierta fue anulada lógicamente. @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec */
+function renderVoidBanner(rec) {
+  const banner = $('#voidBanner');
+  const voided = isVoidedRecord(rec);
+  banner.hidden = !voided;
+  if (!voided) return;
+  const when = fmtDateTime(new Date(rec.f.anulada_en));
+  const who = rec.f.anulada_por ? ` por ${rec.f.anulada_por}` : '';
+  const reason = rec.f.anulada_motivo ? ` Motivo: ${rec.f.anulada_motivo}.` : '';
+  banner.textContent = `Atención anulada el ${when}${who}.${reason} Se conserva en solo lectura para auditoría clínica.`;
+}
+
+/** Aviso superior cuando la atención abierta fue cerrada clínicamente. @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec */
+function renderClosedBanner(rec) {
+  const banner = $('#closedBanner');
+  const closed = isClosedRecord(rec) && !isVoidedRecord(rec);
+  banner.hidden = !closed;
+  if (!closed) return;
+  const when = fmtDateTime(new Date(rec.f.cerrada_en));
+  const who = rec.f.cerrada_por ? ` por ${rec.f.cerrada_por}` : '';
+  const eloisa = isInEloisa(rec) ? ` · Volcada a Eloísa${rec.f.eloisa_folio ? ` (folio ${rec.f.eloisa_folio})` : ''}.` : '';
+  banner.textContent = `Atención cerrada el ${when}${who}. Registro en solo lectura; puedes agregar adendas fechadas debajo.${eloisa}`;
+}
+
+/** Barra de cierre clínico y conciliación con Eloísa. @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec */
+function renderLifecycleBar(rec) {
+  const bar = $('#atLifecycle');
+  const show = Boolean(rec.id) && !isVoidedRecord(rec);
+  bar.hidden = !show;
+  if (!show) return;
+  const closed = isClosedRecord(rec);
+  const inEloisa = isInEloisa(rec);
+  $('#bClose').hidden = closed;
+  $('#bEloisaLbl').textContent = inEloisa ? 'Actualizar Eloísa' : 'Volcada a Eloísa';
+  const parts = [
+    closed ? 'Cerrada' : 'Abierta (editable)',
+    inEloisa
+      ? `Volcada a Eloísa el ${fmtDateTime(new Date(rec.f.eloisa_en))}${rec.f.eloisa_folio ? ` · Folio ${rec.f.eloisa_folio}` : ''}`
+      : 'Pendiente de volcar a Eloísa',
+  ];
+  $('#atLifecycleInfo').textContent = parts.join(' · ');
+}
+
+/** Tarjeta de adendas clínicas fechadas y firmadas. @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec */
+function renderAddenda(rec) {
+  const list = recordAddenda(rec);
+  const closed = isClosedRecord(rec);
+  const voided = isVoidedRecord(rec);
+  const show = Boolean(rec.id) && (closed || list.length > 0);
+  $('#addendaCard').hidden = !show;
+  if (!show) return;
+  $('#addendaCount').textContent = String(list.length);
+  $('#bAddendum').hidden = voided;
+  setHtml(
+    $('#addendaList'),
+    list.length
+      ? html`${list.map(
+          (a) =>
+            html`<li><div class="hmeta"><b>Adenda</b> · ${a.at ? fmtDateTime(new Date(a.at)) : 'Sin fecha'}${a.autor ? ` · ${a.autor}` : ''}</div><div>${a.texto}</div></li>`,
+        )}`
+      : html`<li class="muted">Aún no hay adendas registradas.</li>`,
+  );
+}
+
+/** Muestra advertencia si la ficha del paciente tiene bloqueo temporal ARSOP activo (M-11). @param {AppContext} ctx */
+function renderBlockedBanner(ctx) {
+  const pid = ctx.rec.pacienteId || patientIdFor(ctx.rec.f);
+  const p = pid ? ctx.store.getPatient(pid) : null;
+  const block = patientBlockState(p);
+  const el = $('#blockedBanner');
+  el.hidden = !block?.activo;
+  if (block?.activo) {
+    el.textContent = `Tratamiento bloqueado temporalmente (ARSOP · Ley 21.719)${block.motivo ? ` — ${block.motivo}` : ''}. No incluir en exportaciones masivas mientras permanezca vigente.`;
+  }
+}
+
 /**
  * Refleja el registro en edición en el formulario.
  * @param {AppContext} ctx
@@ -211,14 +338,20 @@ export function syncAttentionView(ctx) {
   const active = hasActiveAttention(rec);
   $('#atEmpty').hidden = active;
   $('#atWork').hidden = !active;
+  renderBlockedBanner(ctx);
+  renderVoidBanner(rec);
+  renderClosedBanner(rec);
+  renderLifecycleBar(rec);
+  renderAddenda(rec);
   refreshNames(rec.f);
   // El aviso de cambios de otro equipo es de una atención: se oculta al cambiar de atención.
   const notice = $('#remoteBanner');
   if (!notice.hidden && notice.dataset.id !== rec.id) notice.hidden = true;
-  for (const k of TEXT_FIELDS) {
-    const el = /** @type {HTMLInputElement | null} */ (document.getElementById(k));
+  for (const k of [...TEXT_FIELDS, ...EXTRA_PLATFORM_FIELDS]) {
+    const el = /** @type {HTMLInputElement | HTMLSelectElement | null} */ (document.getElementById(k));
     if (el && el.value !== (rec.f[k] || '')) el.value = rec.f[k] || '';
   }
+  renderConsent(ctx);
   $$('.chip[data-k]').forEach((c) => setPressed(c, !!rec.checks[dataOf(c, 'k')]));
   $('#cxBox').hidden = !rec.checks.antecedente_cirugia;
   $('#schBox').hidden = !rec.checks.procedimiento_test_schirmer;
@@ -260,6 +393,7 @@ export function syncAttentionView(ctx) {
   renderHistory(ctx);
   renderToolbar(ctx);
   showValidation(ctx);
+  ctx.applyPermissions?.();
   void renderAttachments(ctx);
 }
 
@@ -281,7 +415,9 @@ function duplicateOf(ctx) {
  * @param {boolean} dup ¿hay otra atención del paciente ese día?
  */
 function saveState(ctx, dup) {
-  if (!ctx.dirty) return ctx.rec.id ? 'Guardada' : 'Sin datos';
+  if (isVoidedRecord(ctx.rec)) return 'Anulada';
+  if (isClosedRecord(ctx.rec)) return isInEloisa(ctx.rec) ? 'Cerrada · En Eloísa' : 'Cerrada';
+  if (!ctx.dirty) return ctx.rec.id ? (isInEloisa(ctx.rec) ? 'Guardada · En Eloísa' : 'Guardada') : 'Sin datos';
   const blocking = validateRecord(editingOf(ctx)).errors[0];
   if (blocking) return `Sin guardar · ${blocking}`;
   return dup ? 'Sin guardar · continúa en la atención existente' : 'Guardando…';
@@ -303,7 +439,7 @@ export function renderToolbar(ctx) {
   $('#tbName').textContent = f.paciente_nombre?.trim() || (ctx.rec.id ? '(sin nombre)' : 'Nueva atención');
   const el = $('#tbState');
   el.textContent = saveState(ctx, Boolean(dup));
-  el.className = ctx.dirty ? 'dirty' : ctx.rec.id ? 'saved' : '';
+  el.className = isVoidedRecord(ctx.rec) ? 'dirty' : ctx.dirty ? 'dirty' : ctx.rec.id ? 'saved' : '';
 }
 
 /**
@@ -313,6 +449,7 @@ export function renderToolbar(ctx) {
  * @param {{showErrors?: boolean}} [o]
  */
 export function showValidation(ctx, { showErrors = false } = {}) {
+  renderConsent(ctx);
   const { fields } = validateRecord(editingOf(ctx));
   // Solo los mensajes de los campos (data-msg): los demás .msg (errores del
   // ingreso, del bloqueo, de los diálogos…) son de otras pantallas y no se tocan.
@@ -335,7 +472,16 @@ export function showValidation(ctx, { showErrors = false } = {}) {
 }
 
 /** @type {Record<string, string>} */
-const TIPO = { ingresada: 'Ingresada a la lista', creada: 'Creada', editada: 'Editada', eliminada: 'Eliminada' };
+const TIPO = {
+  ingresada: 'Ingresada a la lista',
+  creada: 'Creada',
+  editada: 'Editada',
+  cerrada: 'Cerrada clínicamente',
+  adenda: 'Adenda clínica',
+  eloisa: 'Conciliada con Eloísa',
+  anulada: 'Anulada',
+  eliminada: 'Eliminada',
+};
 
 /** Temporizador del aviso de cambios de otro equipo. @type {ReturnType<typeof setTimeout> | undefined} */
 let remoteTimer;

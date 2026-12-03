@@ -184,7 +184,19 @@ export function resumenSheet(S, filterText, now = new Date()) {
 }
 
 /**
- * Libro completo de estadística ORL.
+ * Libro agregado ORL (sin datos nominales de pacientes): solo indicadores agregados.
+ * @param {Atencion[]} records
+ * @param {ProcDef[]} procs
+ * @param {RecordFilter} [filter]
+ * @returns {Hoja[]}
+ */
+export function statsAggregateWorkbook(records, procs, filter = {}, now = new Date()) {
+  const S = computeStats(records, procs);
+  return [resumenSheet(S, describeFilter(filter, fmtDate), now)];
+}
+
+/**
+ * Libro completo de estadística ORL (incluye hojas nominales Atenciones y Prestaciones).
  * @param {Atencion[]} records
  * @param {ProcDef[]} procs
  * @param {RecordFilter} [filter]
