@@ -96,7 +96,8 @@ test('formularios: botón circular fijo, menú exclusivo, ficha compacta y naveg
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   expect((await button.boundingBox()).y).toBe(before.y);
   await page.locator('#bPdf').click();
-  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByRole('menuitem')).toHaveCount(3);
+  await expect(page.getByRole('menuitem', { name: /Constancia GES|IPD|Receta para lentes/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await button.click();
   await expect(page.getByRole('menu', { name: 'Formularios del paciente' })).toBeVisible();
