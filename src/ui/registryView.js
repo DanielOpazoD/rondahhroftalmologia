@@ -5,15 +5,7 @@
  */
 import { SEXOS } from '../config/catalogs.js';
 import { fmtDate, normalizeText, cleanRut, ageAt, isIsoDate, todayIso, isValidRut, compareCode, compareEs } from '../core/format.js';
-import {
-  isAttended,
-  patientLabel,
-  patientDs41Parts,
-  isCanonicalPatient,
-  findDuplicatePairs,
-  isDeletedPatient,
-  patientsById,
-} from '../core/patient.js';
+import { isAttended, patientLabel, isCanonicalPatient, findDuplicatePairs, isDeletedPatient, patientsById } from '../core/patient.js';
 import { activeRecords, isVoidedRecord } from '../core/record.js';
 import { isClosedRecord, isInEloisa } from '../core/fields.js';
 import { diagnosesList, proceduresDone } from '../specialties/activa/index.js';
@@ -125,11 +117,7 @@ function matchesQuery(p, q) {
   if (!q) return true;
   const nq = normalizeText(q);
   const rq = cleanRut(q);
-  return (
-    normalizeText(p.f?.paciente_nombre).includes(nq) ||
-    normalizeText(p.f?.paciente_nombre_social).includes(nq) ||
-    (rq.length >= 3 && cleanRut(p.f?.paciente_rut).includes(rq))
-  );
+  return normalizeText(p.f?.paciente_nombre).includes(nq) || (rq.length >= 3 && cleanRut(p.f?.paciente_rut).includes(rq));
 }
 
 /**
@@ -305,7 +293,6 @@ function patientMeta(p) {
     f.paciente_rut && html`RUT${rutMark(f.paciente_rut)}`,
     f.paciente_fnac && html`Nac. ${fmtDate(f.paciente_fnac)}`,
     f.paciente_fono && html`Fono ${f.paciente_fono}`,
-    ...patientDs41Parts(f),
   ].filter(Boolean);
 }
 

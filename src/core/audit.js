@@ -18,7 +18,7 @@ const CHECK_LABELS = Object.fromEntries([
   ...DIAGNOSTICOS.map((d) => [d.key, 'Dx ' + d.label]),
 ]);
 
-/** Etiquetas de campos de sistema y cumplimiento (ciclo clínico, DS 41, consentimiento). @type {Record<string, string>} */
+/** Etiquetas de campos de sistema y cumplimiento (ciclo clínico y consentimiento). @type {Record<string, string>} */
 const SYSTEM_LABELS = {
   anulada_en: 'Anulada el',
   anulada_motivo: 'Motivo de anulación',
@@ -32,17 +32,7 @@ const SYSTEM_LABELS = {
   eloisa_por_id: 'ID quien concilió',
   eloisa_folio: 'Folio / episodio Eloísa',
   hora_atencion: 'Hora de atención',
-  medico_rnpi: 'RNPI profesional',
   medico_especialidad: 'Especialidad / título',
-  paciente_nombre_social: 'Nombre social',
-  paciente_doc_tipo: 'Tipo de documento',
-  paciente_direccion: 'Dirección',
-  paciente_prevision: 'Previsión',
-  paciente_correo: 'Correo electrónico',
-  paciente_ocupacion: 'Ocupación',
-  paciente_contacto_emergencia: 'Contacto de emergencia',
-  paciente_pueblo_originario: 'Pueblo originario',
-  paciente_interprete: 'Requiere intérprete intercultural',
   consentimiento_estado: 'Consentimiento informado',
   consentimiento_procedimiento: 'Procedimiento informado',
   consentimiento_fecha: 'Fecha de consentimiento',

@@ -36,7 +36,7 @@ export { isVoidedRecord };
 
 /**
  * Registro vacío listo para completar.
- * @param {{n?: string, r?: string, op?: string, rnpi?: string, esp?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} [medico] datos recordados del médico
+ * @param {{n?: string, r?: string, op?: string, esp?: string, apellido_paterno?: string, apellido_materno?: string, nombres?: string}} [medico] datos recordados del médico
  * @returns {AtencionEnBlanco}
  */
 export function blankRecord(medico = {}, now = new Date()) {
@@ -53,7 +53,6 @@ export function blankRecord(medico = {}, now = new Date()) {
       medico_nombre: medico.n || '',
       ...Object.fromEntries(Object.entries(nameParts(medico)).map(([k, v]) => ['medico_' + k, v])),
       medico_rut: medico.r || '',
-      ...(medico.rnpi ? { medico_rnpi: medico.rnpi } : {}),
       ...(medico.esp ? { medico_especialidad: medico.esp } : {}),
       operativo: medico.op || '',
     },
@@ -218,15 +217,12 @@ function checkConsent(rec, warn) {
  * @typedef {(field: string, msg: string, fieldMsg?: string) => void} MarcarError
  */
 
-/** ¿El documento del paciente debe validarse como RUT chileno? @param {Record<string, string>} f */
-const usesRut = (f) => !f.paciente_doc_tipo || f.paciente_doc_tipo === 'rut';
-
 /** Paciente identificable (nombre o RUT) y RUT con dígito verificador correcto. @param {Record<string, string>} f @param {Avisar} warn @param {MarcarError} error */
 function checkIdentity(f, warn, error) {
   if (!f.paciente_nombre?.trim() && !f.paciente_rut?.trim()) {
     error('paciente_nombres', 'Falta nombre o RUT del paciente', 'Requerido (nombre o RUT)');
   }
-  if (usesRut(f) && f.paciente_rut?.trim() && !isValidRut(f.paciente_rut)) warn('paciente_rut', 'RUT con dígito verificador inválido');
+  if (f.paciente_rut?.trim() && !isValidRut(f.paciente_rut)) warn('paciente_rut', 'RUT con dígito verificador inválido');
   if (f.medico_rut?.trim() && !isValidRut(f.medico_rut)) warn('medico_rut', 'RUT del médico inválido');
 }
 

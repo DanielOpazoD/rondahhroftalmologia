@@ -13,7 +13,6 @@ import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '.
 import { isVoidedRecord } from '../../core/record.js';
 import { formatAddendaLines } from '../../core/lifecycle.js';
 import { consentLines } from '../../core/consent.js';
-import { patientDs41Parts } from '../../core/patient.js';
 import { wrapText } from '../../core/pdfTexto.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, examFindings, actionsList } from './clinica.js';
 
@@ -68,7 +67,6 @@ export function clinicalSections(rec, procs) {
   const acc = actionsList(rec);
   const one = (/** @type {string} */ s) => (s ? [s] : []);
   return [
-    ['Datos complementarios (DS 41 / Pertinencia cultural)', patientDs41Parts(f)],
     ['Antecedentes', [ant.length ? ant.join(', ') : 'No refiere']],
     ['Motivo de consulta', one(trimmed(f.motivo_consulta))],
     ['Examen físico', examFindings(rec).map(([k, v]) => `${k}: ${v}`)],
@@ -99,15 +97,10 @@ function setMetadata(doc, f, now) {
   doc.setModificationDate(now);
 }
 
-/** Línea de firma del profesional (nombre, RUT, RNPI y especialidad si existen). @param {Record<string, string>} f */
+/** Línea de firma del profesional (nombre, RUT y especialidad si existen). @param {Record<string, string>} f */
 function signatureLabel(f) {
   return (
-    [
-      doctorName(f.medico_nombre),
-      trimmed(f.medico_rut) && 'RUT ' + trimmed(f.medico_rut),
-      trimmed(f.medico_rnpi) && 'RNPI ' + trimmed(f.medico_rnpi),
-      trimmed(f.medico_especialidad),
-    ]
+    [doctorName(f.medico_nombre), trimmed(f.medico_rut) && 'RUT ' + trimmed(f.medico_rut), trimmed(f.medico_especialidad)]
       .filter(Boolean)
       .join(' - ') || 'Firma'
   );

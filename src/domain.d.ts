@@ -63,9 +63,7 @@ export interface Perfil {
   id: string;
   nombre: string;
   rut: string;
-  /** Registro Nacional de Prestadores Individuales de Salud (DS 41, opcional). */
-  rnpi?: string;
-  /** Especialidad o título profesional (DS 41, opcional). */
+  /** Especialidad o título profesional (opcional). */
   especialidad?: string;
   /** medico | enfermeria | tens | tecnologo | admision | otro, o uno de una versión más nueva. */
   rol: string;

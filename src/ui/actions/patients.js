@@ -29,7 +29,7 @@ import {
   editPatientData,
   rutOwner,
 } from '../../app/attentions.js';
-import { SEXOS, DOC_TIPOS, PREVISIONES, PUEBLOS_ORIGINARIOS } from '../../config/catalogs.js';
+import { SEXOS } from '../../config/catalogs.js';
 import { formatRut, isValidRut, todayIso, hospitalDateTime } from '../../core/format.js';
 import { openDialog } from '../dialog.js';
 import { uiConfirm } from '../modal.js';
@@ -406,67 +406,30 @@ export function patientActions(ctx, store) {
 /** Opciones de catálogo con valor vacío inicial «—». @param {readonly {key: string, label: string}[]} list */
 const catalogOptions = (list) => [{ value: '', label: '—' }, ...list.map((x) => ({ value: x.key, label: x.label }))];
 
-/** Campos del diálogo de edición de ficha del paciente (incluye DS 41 y pertinencia Rapa Nui). @param {Record<string, string>} f @param {Record<string, string>} person */
+/** Campos del diálogo de edición de ficha del paciente. @param {Record<string, string>} f @param {Record<string, string>} person */
 function patientEditFields(f, person) {
   const val = (/** @type {string} */ k) => f[k] || '';
   return [
-    {
-      id: 'paciente_doc_tipo',
-      label: 'Tipo de documento',
-      value: val('paciente_doc_tipo') || 'rut',
-      options: DOC_TIPOS.map((x) => ({ value: x.key, label: x.label })),
-    },
-    { id: 'paciente_rut', label: 'RUT o N° documento', value: val('paciente_rut'), placeholder: '12.345.678-9' },
+    { id: 'paciente_rut', label: 'RUT', value: val('paciente_rut'), placeholder: '12.345.678-9' },
     ...profileNameFields(person),
-    { id: 'paciente_nombre_social', label: 'Nombre social (Ley 21.120, opcional)', value: val('paciente_nombre_social') },
     { id: 'paciente_fnac', label: 'Fecha de nacimiento', type: 'date', value: val('paciente_fnac') },
     { id: 'paciente_sexo', label: 'Sexo registral', value: val('paciente_sexo'), options: catalogOptions(SEXOS) },
     { id: 'paciente_fono', label: 'Fono', value: val('paciente_fono') },
-    { id: 'paciente_prevision', label: 'Previsión', value: val('paciente_prevision'), options: catalogOptions(PREVISIONES) },
-    { id: 'paciente_direccion', label: 'Dirección', value: val('paciente_direccion') },
-    { id: 'paciente_correo', label: 'Correo electrónico', value: val('paciente_correo') },
-    { id: 'paciente_ocupacion', label: 'Ocupación', value: val('paciente_ocupacion') },
-    { id: 'paciente_contacto_emergencia', label: 'Contacto de emergencia', value: val('paciente_contacto_emergencia') },
-    {
-      id: 'paciente_pueblo_originario',
-      label: 'Pueblo originario (pertinencia cultural)',
-      value: val('paciente_pueblo_originario'),
-      options: catalogOptions(PUEBLOS_ORIGINARIOS),
-    },
-    {
-      id: 'paciente_interprete',
-      label: '¿Requiere intérprete intercultural?',
-      value: val('paciente_interprete'),
-      options: [
-        { value: '', label: 'No' },
-        { value: 'si', label: 'Sí' },
-      ],
-    },
   ];
 }
 
 /** Valida y arma el objeto de campos editados de una ficha de paciente. @param {Record<string, string>} v @param {Record<string, string>} person */
 function parsePatientEdit(v, person) {
-  const docTipo = v.paciente_doc_tipo || 'rut';
-  if (docTipo === 'rut' && v.paciente_rut && !isValidRut(v.paciente_rut)) {
+  if (v.paciente_rut && !isValidRut(v.paciente_rut)) {
     return { error: 'RUT inválido (revisa el dígito verificador).' };
   }
   const names = profileNameValues(v, person);
   /** @type {Record<string, string>} */
   const out = {
-    paciente_doc_tipo: docTipo === 'rut' ? '' : docTipo,
-    paciente_rut: v.paciente_rut ? (docTipo === 'rut' ? formatRut(v.paciente_rut) : v.paciente_rut) : '',
-    paciente_nombre_social: v.paciente_nombre_social,
+    paciente_rut: v.paciente_rut ? formatRut(v.paciente_rut) : '',
     paciente_fnac: v.paciente_fnac,
     paciente_sexo: v.paciente_sexo,
     paciente_fono: v.paciente_fono,
-    paciente_prevision: v.paciente_prevision,
-    paciente_direccion: v.paciente_direccion,
-    paciente_correo: v.paciente_correo,
-    paciente_ocupacion: v.paciente_ocupacion,
-    paciente_contacto_emergencia: v.paciente_contacto_emergencia,
-    paciente_pueblo_originario: v.paciente_pueblo_originario,
-    paciente_interprete: v.paciente_interprete,
     ...Object.fromEntries(Object.entries(names).map(([k, x]) => ['paciente_' + k, x])),
   };
   refreshNames(out);

@@ -12,11 +12,10 @@ import {
   purgeCandidates,
   buildPurgeCertificate,
 } from '../src/core/lifecycle.js';
-import { isAttended, patientFromRecord, patientDs41Parts } from '../src/core/patient.js';
+import { isAttended, patientFromRecord } from '../src/core/patient.js';
 import { makeMedico } from '../src/core/catalog.js';
 import { auditLabel, shortValue, makeAuditEntry } from '../src/core/audit.js';
 import { hospitalDateTime, isTimeHm } from '../src/core/format.js';
-import { gesDefaults } from '../src/core/ges.js';
 import { ipdDefaults } from '../src/core/ipd.js';
 import { CONSENT_FIELDS, CONSENT_STATES, needsConsentWarning, consentStateLabel, consentLines } from '../src/core/consent.js';
 import { packPatientDossier } from '../src/core/patientDossier.js';
@@ -205,32 +204,19 @@ describe('M-06: cierre clínico, adendas fechadas, conciliación Eloísa y purga
   });
 });
 
-describe('M-07: DS N° 41/2012, nombre social Ley 21.120, pertinencia Rapa Nui, RNPI y hora clínica', () => {
-  test('campos DS 41 y pertinencia cultural no marcan preingreso como atendido, prellenan GES/IPD y se muestran en nota/PDF', async () => {
+describe('M-07: hora clínica (Pacific/Easter) y especialidad profesional', () => {
+  test('hora clínica y especialidad no marcan preingreso como atendido, prellenan IPD y se muestran en nota/PDF', async () => {
     const pre = normalizeRecord({
-      ...blankRecord({ n: 'Dra. Carla Soto', r: '11.111.111-1', rnpi: '98765', esp: 'Oftalmología' }),
+      ...blankRecord({ n: 'Dra. Carla Soto', r: '11.111.111-1', esp: 'Oftalmología' }),
       f: {
         fecha_atencion: '2026-11-15',
         hora_atencion: '10:35',
         paciente_nombre: 'Juan Pérez',
-        paciente_nombre_social: 'Mahu',
-        paciente_doc_tipo: 'pasaporte',
-        paciente_rut: 'P-994411',
-        paciente_prevision: 'fonasa',
-        paciente_direccion: 'Atamu Tekena 120',
-        paciente_correo: 'mahu@example.cl',
-        paciente_ocupacion: 'Artesano',
-        paciente_contacto_emergencia: 'Tía María +56922223333',
-        paciente_pueblo_originario: 'rapa_nui',
-        paciente_interprete: 'si',
-        medico_rnpi: '98765',
+        paciente_rut: '12.345.678-5',
         medico_especialidad: 'Oftalmología',
       },
     });
-    assert.equal(isAttended(pre), false, 'DS 41, hora y RNPI no cuentan como acto clínico');
-    // Pasaporte no dispara advertencia de dígito verificador de RUT.
-    const val = validateRecord(pre, new Date('2026-11-15T15:00:00Z'));
-    assert.equal(val.fields.paciente_rut, undefined);
+    assert.equal(isAttended(pre), false, 'Hora clínica y especialidad no cuentan como acto clínico');
     // Hora inválida sí advierte.
     const badTime = validateRecord({ ...pre, f: { ...pre.f, hora_atencion: '99:99' } }, new Date('2026-11-15T15:00:00Z'));
     assert.ok(badTime.fields.hora_atencion);
@@ -238,69 +224,46 @@ describe('M-07: DS N° 41/2012, nombre social Ley 21.120, pertinencia Rapa Nui, 
     assert.equal(isTimeHm('25:00'), false);
     assert.match(hospitalDateTime(new Date('2026-11-15T15:00:00Z')).hora, /^\d{2}:\d{2}$/);
 
-    // Perfil profesional guarda RNPI y especialidad.
-    const med = makeMedico({ nombre: 'Dra. Carla Soto', rut: '11.111.111-1', rnpi: '98765', especialidad: 'Oftalmología' }, 1000);
-    assert.equal(med.rnpi, '98765');
+    // Perfil profesional guarda especialidad.
+    const med = makeMedico({ nombre: 'Dra. Carla Soto', rut: '11.111.111-1', especialidad: 'Oftalmología' }, 1000);
     assert.equal(med.especialidad, 'Oftalmología');
 
-    // GES e IPD prellenan campos DS 41.
-    const ges = gesDefaults(pre);
-    assert.equal(ges.paciente_social, 'Mahu');
-    assert.equal(ges.paciente_direccion, 'Atamu Tekena 120');
-    assert.equal(ges.paciente_correo, 'mahu@example.cl');
-    assert.equal(ges.prevision, 'fonasa');
     const ipd = ipdDefaults(pre);
     assert.equal(ipd.especialidad, 'Oftalmología');
 
-    // patientDs41Parts, Nota y PDF (oftalmología y ORL).
-    const parts = patientDs41Parts(pre.f);
-    assert.ok(parts.includes('Nombre social: Mahu'));
-    assert.ok(parts.includes('Pueblo originario: Rapa Nui'));
-    assert.ok(parts.includes('Requiere intérprete intercultural'));
-
     const full = attendedRecord({
-      f: { ...pre.f, medico_nombre: 'Dra. Carla Soto', medico_rut: '11.111.111-1', paciente_doc_tipo: '', paciente_rut: '12.345.678-5' },
+      f: { ...pre.f, medico_nombre: 'Dra. Carla Soto', medico_rut: '11.111.111-1', paciente_rut: '12.345.678-5' },
     });
     const nOft = oftalmoNote(full, OFT_PROCS);
     assert.match(nOft, /10:35 \(hora Rapa Nui\)/);
-    assert.match(nOft, /Nombre social: Mahu/);
-    assert.match(nOft, /Pueblo originario: Rapa Nui/);
-    assert.match(nOft, /RNPI 98765 – Oftalmología/);
+    assert.match(nOft, /Oftalmología/);
     const nOrl = orlNote(full, ORL_PROCS);
     assert.match(nOrl, /10:35 \(hora Rapa Nui\)/);
-    assert.match(nOrl, /RNPI 98765 – Oftalmología/);
+    assert.match(nOrl, /Oftalmología/);
 
     const pOft = await oftalmoPdf(TEMPLATE, full, OFT_PROCS);
-    assert.ok(pOft.overflow.some((s) => s.includes('DS 41')));
+    assert.ok(pOft.bytes.length > 500);
     const pOrl = await orlPdf(new Uint8Array(), full, ORL_PROCS);
     assert.ok(pOrl.bytes.length > 500);
   });
 
-  test('seudonimización y findLeaks protegen nombre social, correo, teléfono de emergencia y representante', () => {
+  test('seudonimización y findLeaks protegen el representante del consentimiento', () => {
     const rec = attendedRecord({
       f: {
-        paciente_nombre_social: 'Aroha',
-        paciente_correo: 'aroha@isla.cl',
-        paciente_contacto_emergencia: 'Hermano 988776655',
         consentimiento_representante: 'Matías Huki',
-        motivo_consulta: 'Acude Aroha acompañada por Matías Huki, escribir a aroha@isla.cl o llamar al 988776655.',
+        motivo_consulta: 'Acude acompañada por Matías Huki.',
       },
     });
     const resOft = oftalmoAnon([rec], OFT_PROCS, { secret: 'a'.repeat(64) });
     const outOft = JSON.stringify(resOft.registros);
-    assert.equal(outOft.includes('Aroha'), false);
     assert.equal(outOft.includes('Huki'), false);
-    assert.equal(outOft.includes('aroha@isla.cl'), false);
     assert.equal(findLeaks(outOft, [rec]).length, 0);
 
     const resOrl = orlAnon([rec], ORL_PROCS, { secret: 'a'.repeat(64) });
     assert.equal(findLeaks(JSON.stringify(resOrl.registros), [rec]).length, 0);
 
-    // Si alguien filtrara manualmente alguno de estos PII, findLeaks lo detecta.
-    const leaks = findLeaks('texto con Aroha, Matías Huki, aroha@isla.cl y 988776655', [rec]);
+    const leaks = findLeaks('texto con Matías Huki', [rec]);
     assert.ok(leaks.some((l) => l.tipo === 'Nombre'));
-    assert.ok(leaks.some((l) => l.tipo === 'Correo'));
-    assert.ok(leaks.some((l) => l.tipo === 'Teléfono'));
   });
 });
 

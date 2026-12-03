@@ -3023,15 +3023,6 @@
     color: var(--ok-text);
     background: var(--ok-soft);
   }
-  .ds41-details {
-    margin-top: 8px;
-    padding-top: 6px;
-    border-top: 1px dashed var(--line);
-  }
-  .ds41-details summary {
-    color: var(--ink-2);
-    font-size: var(--fs-sm);
-  }
   .voided-list {
     margin-top: 10px;
     padding-top: 8px;

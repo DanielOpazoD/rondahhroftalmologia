@@ -4,8 +4,7 @@
  *  - Nueva atención (`#newAttDlg`): elige operativo (o crea uno nuevo) y fecha, y abre Atención.
  */
 import { formatRut, isIsoDate, todayIso, ageAt, fmtDate } from '../core/format.js';
-import { resolvePatientId, attentionsOf, patientLabel, DS41_PATIENT_FIELDS } from '../core/patient.js';
-import { DOC_TIPOS, PREVISIONES, PUEBLOS_ORIGINARIOS } from '../config/catalogs.js';
+import { resolvePatientId, attentionsOf, patientLabel } from '../core/patient.js';
 import { makeOperativo } from '../core/catalog.js';
 import { clock } from '../core/clock.js';
 import { NAME_PARTS, refreshNames } from '../core/names.js';
@@ -22,7 +21,6 @@ const FIELDS = {
   ...Object.fromEntries(NAME_PARTS.map((k) => ['ing_' + k, 'paciente_' + k])),
   ing_fnac: 'paciente_fnac',
   ing_fono: 'paciente_fono',
-  ...Object.fromEntries(DS41_PATIENT_FIELDS.map((k) => [k.replace(/^paciente_/, 'ing_'), k])),
 };
 
 /** @typedef {import('./context.js').AppContext} AppContext */
@@ -121,13 +119,8 @@ function clearPatientFields(ctx) {
 }
 
 function collectPatientForm(/** @type {AppContext} */ ctx) {
-  const docTipo = $('#ing_doc_tipo').value;
   return {
-    paciente_rut: $('#ing_rut').value.trim()
-      ? !docTipo || docTipo === 'rut'
-        ? formatRut($('#ing_rut').value)
-        : $('#ing_rut').value.trim()
-      : '',
+    paciente_rut: $('#ing_rut').value.trim() ? formatRut($('#ing_rut').value) : '',
     paciente_nombre: $('#ing_nombre').value.trim(),
     ...($('#ing_nombres').value || $('#ing_apellido_paterno').value || $('#ing_apellido_materno').value
       ? Object.fromEntries(NAME_PARTS.map((k) => ['paciente_' + k, $(`#ing_${k}`).value.trim()]))
@@ -136,12 +129,6 @@ function collectPatientForm(/** @type {AppContext} */ ctx) {
     paciente_edad: $('#ing_edad').value.trim(),
     paciente_sexo: ctx.intakeSexo,
     paciente_fono: $('#ing_fono').value.trim(),
-    ...Object.fromEntries(
-      DS41_PATIENT_FIELDS.map((k) => {
-        const val = fieldOf(k.replace(/^paciente_/, 'ing_')).value.trim();
-        return [k, k === 'paciente_doc_tipo' && val === 'rut' ? '' : val];
-      }),
-    ),
   };
 }
 
@@ -237,20 +224,10 @@ async function submitNewAttention(ctx) {
   await ctx.newAttentionFor(pacienteId, { operativo: opChoice.operativo, fecha });
 }
 
-/** Rellena los selectores DS 41 / pertinencia cultural dentro de `#patDlg`. */
-function populateIntakeCatalogs() {
-  const fill = (/** @type {HTMLSelectElement} */ sel, /** @type {readonly {key: string, label: string}[]} */ items, emptyLabel = '—') =>
-    setHtml(sel, html`<option value="">${emptyLabel}</option>${items.map((x) => html`<option value="${x.key}">${x.label}</option>`)}`);
-  fill($('#ing_doc_tipo'), DOC_TIPOS, 'RUT (predeterminado)');
-  fill($('#ing_prevision'), PREVISIONES);
-  fill($('#ing_pueblo_originario'), PUEBLOS_ORIGINARIOS);
-}
-
 /** Enlaza una vez los eventos de `#patDlg` y `#newAttDlg`. @param {AppContext} ctx */
 export function initPatientDialogs(ctx) {
   ctx.intakeSexo = '';
   ctx.intakePatientId = null;
-  populateIntakeCatalogs();
 
   const updateName = () => {
     ctx.intakePatientId = null;
@@ -267,8 +244,7 @@ export function initPatientDialogs(ctx) {
   });
   $('#ing_rut').addEventListener('blur', () => {
     const el = $('#ing_rut');
-    const docTipo = $('#ing_doc_tipo').value;
-    if (el.value.trim() && (!docTipo || docTipo === 'rut')) el.value = formatRut(el.value);
+    if (el.value.trim()) el.value = formatRut(el.value);
     updateRutMark(el);
     fillFromRegistry(ctx);
   });

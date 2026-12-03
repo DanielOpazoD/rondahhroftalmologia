@@ -20,17 +20,16 @@ export const GES_HOSPITAL = Object.freeze({
  */
 export function gesDefaults(rec, now = new Date()) {
   const f = rec.f;
-  const prev = f.paciente_prevision === 'fonasa' || f.paciente_prevision === 'isapre' ? f.paciente_prevision : '';
   return {
     paciente_nombre: personName(f, 'paciente_'),
     paciente_rut: f.paciente_rut || '',
     paciente_fono: f.paciente_fono || '',
-    paciente_social: f.paciente_nombre_social || '',
-    paciente_direccion: f.paciente_direccion || '',
+    paciente_social: '',
+    paciente_direccion: '',
     paciente_comuna: 'Isla de Pascua',
     paciente_region: 'Quinta región',
-    paciente_correo: f.paciente_correo || '',
-    prevision: prev,
+    paciente_correo: '',
+    prevision: '',
     profesional_nombre: personName(f, 'medico_'),
     profesional_rut: f.medico_rut || '',
     patologia: '',

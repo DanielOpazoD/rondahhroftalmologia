@@ -11,7 +11,7 @@
 import { APP, ESPECIALIDAD, SEXOS } from '../config/catalogs.js';
 import { createZip } from '../lib/zip.js';
 import { utf8 } from '../lib/sha256.js';
-import { patientLabel, patientDs41Parts } from './patient.js';
+import { patientLabel } from './patient.js';
 import { isVoidedRecord, isClosedRecord, isInEloisa } from './fields.js';
 import { recordAddenda } from './lifecycle.js';
 import { consentLines } from './consent.js';
@@ -56,7 +56,7 @@ function dossierPatientLines(patient) {
     ['Sexo registral', sexo],
     ['Teléfono', f.paciente_fono || ''],
   ];
-  return [...base.filter(([, v]) => Boolean(v)).map(([k, v]) => `- ${k}: ${v}`), ...patientDs41Parts(f).map((x) => `- ${x}`)];
+  return base.filter(([, v]) => Boolean(v)).map(([k, v]) => `- ${k}: ${v}`);
 }
 
 /** Línea resumen de una atención en la carátula del expediente. @param {Atencion} r @param {string[]} files */

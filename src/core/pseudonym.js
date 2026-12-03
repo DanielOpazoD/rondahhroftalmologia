@@ -167,24 +167,20 @@ export function generalizeDate(iso, mode, firstDate) {
  * @param {(s: string) => string} mask
  */
 function scanRecordLeaks(f, out, found, mask) {
-  for (const name of [f.paciente_nombre, f.paciente_nombre_social, f.consentimiento_representante]) {
+  for (const name of [f.paciente_nombre, f.consentimiento_representante]) {
     for (const t of nameTokens(name).filter((x) => x.length >= 4)) {
       if (new RegExp(`(?<![\\p{L}])${t}(?![\\p{L}])`, 'u').test(out.text)) found.set('n:' + t, { tipo: 'Nombre', muestra: mask(t) });
     }
   }
   const rut = cleanRut(f.paciente_rut).slice(0, -1);
   if (rut.length >= 7 && out.digits.includes(rut)) found.set('r:' + rut, { tipo: 'RUT', muestra: mask(rut) });
-  for (const raw of [f.paciente_fono, f.paciente_contacto_emergencia]) {
-    const fono = String(raw || '').replace(/\D/g, '');
-    if (fono.length >= 8 && out.digitsCompact.includes(fono.slice(-8))) found.set('f:' + fono, { tipo: 'Teléfono', muestra: mask(fono) });
-  }
-  const email = normalizeText(f.paciente_correo);
-  if (email.includes('@') && out.text.includes(email)) found.set('e:' + email, { tipo: 'Correo', muestra: mask(email) });
+  const fono = String(f.paciente_fono || '').replace(/\D/g, '');
+  if (fono.length >= 8 && out.digitsCompact.includes(fono.slice(-8))) found.set('f:' + fono, { tipo: 'Teléfono', muestra: mask(fono) });
 }
 
 /**
  * Busca en la salida (texto serializado) identificadores de los pacientes
- * originales: nombre/nombre social/representante (4+ letras), cuerpo del RUT, teléfono y correo.
+ * originales: nombre/representante (4+ letras), cuerpo del RUT y teléfono.
  * @param {string} outputText
  * @param {import('../domain').RegistroFusionable[]} records
  * @returns {{tipo: string, muestra: string}[]} hallazgos (con el valor enmascarado)

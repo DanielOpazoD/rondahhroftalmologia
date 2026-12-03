@@ -91,21 +91,15 @@ test('M-06: cierre clínico inmutable, adenda firmada, conciliación Eloísa, fi
   await expect(page.locator('#patAttentions .prow')).toHaveCount(0);
 });
 
-test('M-07, M-08 y M-09: DS 41 / Rapa Nui, alerta y rechazo de consentimiento informado, y expediente íntegro ZIP', async ({
+test('M-07, M-08 y M-09: hora clínica Rapa Nui, alerta y rechazo de consentimiento informado, y expediente íntegro ZIP', async ({
   page,
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await fillPatient(page, { nombre: 'Mahu Rapa Prueba', rut: '123456785' });
 
-  // Hora clínica + Datos DS 41 / pertinencia cultural Rapa Nui.
+  // Hora clínica (Pacific/Easter).
   await page.locator('#hora_atencion').fill('11:20');
-  await page.locator('#patExtraBox summary').click();
-  await page.locator('#paciente_nombre_social').fill('Kava');
-  await page.locator('#paciente_prevision').selectOption('fonasa');
-  await page.locator('#paciente_pueblo_originario').selectOption('rapa_nui');
-  await page.locator('#paciente_interprete').selectOption('si');
-  await expect(page.locator('#patExtraBadge')).toHaveText('4');
 
   // Procedimiento de riesgo (láser) dispara alerta de consentimiento informado.
   await page.locator('#procList .proc[data-id="laser"] button[data-v="OD"]').click();
@@ -120,23 +114,16 @@ test('M-07, M-08 y M-09: DS 41 / Rapa Nui, alerta y rechazo de consentimiento in
   await expect(page.locator('#consentBadge')).toHaveText('Rechazado (rechazo informado)');
   await save(page);
 
-  // Nota para Eloísa refleja todos los datos DS 41, pertinencia cultural y rechazo informado.
+  // Nota para Eloísa refleja la hora clínica y el rechazo informado.
   await page.locator('#bCopy').click();
   const note = await page.evaluate(() => navigator.clipboard.readText());
   expect(note).toContain('11:20 (hora Rapa Nui)');
-  expect(note).toContain('Nombre social: Kava');
-  expect(note).toContain('Pueblo originario: Rapa Nui');
-  expect(note).toContain('Requiere intérprete intercultural');
   expect(note).toContain('CONSENTIMIENTO INFORMADO:');
   expect(note).toContain('Rechazado (rechazo informado)');
 
-  // M-09: buscar por nombre social y descargar expediente íntegro ZIP.
+  // M-09: abrir paciente y descargar expediente íntegro ZIP.
   await tab(page, 'Pacientes');
-  await page.locator('#regSearch').fill('Kava');
-  await expect(page.locator('#regList')).toContainText('Mahu Rapa Prueba');
   await showPatientRecord(page, 'Mahu Rapa Prueba');
-  await expect(page.locator('#patCardInfo')).toContainText('Nombre social: Kava');
-  await expect(page.locator('#patCardInfo')).toContainText('Pueblo originario: Rapa Nui');
 
   const [zipDl] = await Promise.all([page.waitForEvent('download'), page.locator('#patDossier').click()]);
   expect(zipDl.suggestedFilename()).toMatch(/^expediente_12345678-5_.*\.zip$/);

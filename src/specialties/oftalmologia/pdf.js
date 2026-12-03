@@ -21,7 +21,6 @@ import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '.
 import { isVoidedRecord } from '../../core/record.js';
 import { formatAddendaLines } from '../../core/lifecycle.js';
 import { consentLines } from '../../core/consent.js';
-import { patientDs41Parts } from '../../core/patient.js';
 import { proceduresDone, procLabel, pioFor, procDescriptions } from './clinica.js';
 
 const MIN_LINE_PT = 7; // tamaño mínimo legible en líneas
@@ -307,10 +306,8 @@ function setMetadata(doc, f, now) {
   doc.setModificationDate(now);
 }
 
-/** Agrega secciones de cumplimiento (DS 41, consentimiento, adendas) al anexo solo si tienen contenido. @param {[string, string][]} annex @param {Atencion} rec */
+/** Agrega secciones de cumplimiento (consentimiento, adendas) al anexo solo si tienen contenido. @param {[string, string][]} annex @param {Atencion} rec */
 function appendComplianceAnnex(annex, rec) {
-  const ds41 = patientDs41Parts(rec.f);
-  if (ds41.length) annex.push(['Datos complementarios del paciente (DS 41 / Pertinencia cultural)', ds41.join('\n')]);
   const consent = consentLines(rec);
   if (consent.length) annex.push(['Consentimiento informado (Ley 20.584)', consent.join('\n')]);
   const addenda = formatAddendaLines(rec);
@@ -458,9 +455,7 @@ function drawAnnex(doc, fonts, rec, procs, sections, done) {
   page.drawLine({ start: { x: width - M - 200, y }, end: { x: width - M, y }, thickness: 0.6, color: GREY });
   y -= 12;
   const firma = toWinAnsi(
-    [doctorName(f.medico_nombre), f.medico_rut && 'RUT ' + f.medico_rut, f.medico_rnpi && 'RNPI ' + f.medico_rnpi, f.medico_especialidad]
-      .filter(Boolean)
-      .join(' - '),
+    [doctorName(f.medico_nombre), f.medico_rut && 'RUT ' + f.medico_rut, f.medico_especialidad].filter(Boolean).join(' - '),
   );
   page.drawText(firma, { x: width - M - 200, y, size: 9, font });
 }

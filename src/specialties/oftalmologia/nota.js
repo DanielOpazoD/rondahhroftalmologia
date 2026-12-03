@@ -4,7 +4,6 @@
 import { fmtDate, doctorName } from '../../core/format.js';
 import { formatAddendaLines } from '../../core/lifecycle.js';
 import { consentLines } from '../../core/consent.js';
-import { patientDs41Parts } from '../../core/patient.js';
 import { SEXOS } from '../../config/catalogs.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, eyeSummary, actionsList } from './clinica.js';
 
@@ -20,7 +19,6 @@ function patientLine(f) {
     t(f.paciente_edad) && t(f.paciente_edad) + ' años',
     sexo,
     t(f.paciente_fono) && 'Fono ' + t(f.paciente_fono),
-    ...patientDs41Parts(f),
   ]
     .filter(Boolean)
     .join(' | ');
@@ -32,16 +30,9 @@ const titleLine = (f) => 'ATENCIÓN OFTALMOLÓGICA – RONDAS Y OPERATIVOS' + (t
 /** Un texto libre como líneas de una sección (ninguna si está vacío). @param {string | undefined} v */
 const textLines = (v) => (t(v) ? [t(v)] : []);
 
-/** Firma: nombre del médico, RUT, RNPI y especialidad si los hay. @param {Record<string, string>} f */
+/** Firma: nombre del médico, RUT y especialidad si los hay. @param {Record<string, string>} f */
 const signature = (f) =>
-  [
-    doctorName(f.medico_nombre),
-    t(f.medico_rut) && 'RUT ' + t(f.medico_rut),
-    t(f.medico_rnpi) && 'RNPI ' + t(f.medico_rnpi),
-    t(f.medico_especialidad),
-  ]
-    .filter(Boolean)
-    .join(' – ');
+  [doctorName(f.medico_nombre), t(f.medico_rut) && 'RUT ' + t(f.medico_rut), t(f.medico_especialidad)].filter(Boolean).join(' – ');
 
 /** Fecha y (si existe) hora clínica en Rapa Nui. @param {Record<string, string>} f */
 const dateLine = (f) =>

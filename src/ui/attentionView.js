@@ -3,10 +3,9 @@
  * con el registro en edición y lo refleja en pantalla (`sync`).
  */
 import { ANTECEDENTES, SOLICITADOS, DIAGNOSTICOS, TEXT_FIELDS, OJOS, coversEye, diagnosesList } from '../specialties/activa/index.js';
-import { DOC_TIPOS, PREVISIONES, PUEBLOS_ORIGINARIOS } from '../config/catalogs.js';
 import { formatRut, isIsoDate, fmtDateTime, fmtDate, todayIso } from '../core/format.js';
 import { auditLabel, shortValue } from '../core/audit.js';
-import { patientIdFor, attentionsOf, DS41_PATIENT_FIELDS } from '../core/patient.js';
+import { patientIdFor, attentionsOf } from '../core/patient.js';
 import { CONSENT_FIELDS, CONSENT_STATES, consentStateLabel, needsConsentWarning } from '../core/consent.js';
 import { refreshRutMarks } from './rut.js';
 import { validateRecord, applyBirthDate, findDuplicate, isVoidedRecord } from '../core/record.js';
@@ -57,16 +56,11 @@ export function hasActiveAttention(rec) {
   return Boolean(rec.id || rec.pacienteId || rec.f.paciente_nombre?.trim() || rec.f.paciente_rut?.trim());
 }
 
-/** Campos de plataforma adicionales (hora clínica, DS 41 / pertinencia cultural y consentimiento informado). */
-const EXTRA_PLATFORM_FIELDS = ['hora_atencion', ...DS41_PATIENT_FIELDS, ...CONSENT_FIELDS];
+/** Campos de plataforma adicionales (hora clínica y consentimiento informado). */
+const EXTRA_PLATFORM_FIELDS = ['hora_atencion', ...CONSENT_FIELDS];
 
-/** Rellena las listas desplegables de DS 41 / pertinencia cultural y consentimiento en Atención. */
-function populateDs41Selects() {
-  const fill = (/** @type {HTMLSelectElement} */ sel, /** @type {readonly {key: string, label: string}[]} */ items, emptyLabel = '—') =>
-    setHtml(sel, html`<option value="">${emptyLabel}</option>${items.map((x) => html`<option value="${x.key}">${x.label}</option>`)}`);
-  fill($('#paciente_doc_tipo'), DOC_TIPOS, 'RUT (predeterminado)');
-  fill($('#paciente_prevision'), PREVISIONES);
-  fill($('#paciente_pueblo_originario'), PUEBLOS_ORIGINARIOS);
+/** Rellena la lista de estados de consentimiento informado en Atención. */
+function populateConsentSelect() {
   setHtml($('#consentimiento_estado'), html`${CONSENT_STATES.map((x) => html`<option value="${x.key}">${x.label}</option>`)}`);
 }
 
@@ -80,14 +74,13 @@ function applySpecialtyField(ctx, k, target) {
   ctx.changed({ silent: !ageChanged && k !== 'paciente_fnac' });
 }
 
-/** Actualiza un campo adicional de plataforma (hora, DS 41 o consentimiento). @param {AppContext} ctx @param {string} k @param {HTMLInputElement | HTMLSelectElement} target */
+/** Actualiza un campo adicional de plataforma (hora o consentimiento). @param {AppContext} ctx @param {string} k @param {HTMLInputElement | HTMLSelectElement} target */
 function applyPlatformField(ctx, k, target) {
-  ctx.rec.f[k] = k === 'paciente_doc_tipo' && target.value === 'rut' ? '' : target.value;
+  ctx.rec.f[k] = target.value;
   if (k === 'consentimiento_estado' && (target.value === 'otorgado' || target.value === 'rechazado') && !ctx.rec.f.consentimiento_fecha) {
     ctx.rec.f.consentimiento_fecha = ctx.rec.f.fecha_atencion || todayIso();
     $('#consentimiento_fecha').value = ctx.rec.f.consentimiento_fecha;
   }
-  updateDs41Badge(ctx.rec.f);
   renderConsent(ctx);
   ctx.changed({ silent: true });
 }
@@ -114,14 +107,6 @@ function renderConsent(ctx) {
   if (alert) $('#consentCard').open = true;
 }
 
-/** Actualiza el contador discreto de campos DS 41 / pertinencia cultural completados. @param {Record<string, string>} f */
-function updateDs41Badge(f) {
-  const count = DS41_PATIENT_FIELDS.filter((k) => Boolean((f[k] || '').trim())).length;
-  const badge = $('#patExtraBadge');
-  badge.hidden = !count;
-  badge.textContent = String(count);
-}
-
 /** @param {AppContext} ctx */
 export function initAttentionView(ctx) {
   $('#atGoPatients').addEventListener('click', () => ctx.showTab('t-reg'));
@@ -129,7 +114,7 @@ export function initAttentionView(ctx) {
   $('#bClose').addEventListener('click', () => void ctx.closeCurrentRecord());
   $('#bEloisa').addEventListener('click', () => ctx.markCurrentEloisa());
   $('#bAddendum').addEventListener('click', () => ctx.addAddendumToCurrent());
-  populateDs41Selects();
+  populateConsentSelect();
   /**
    * @param {HTMLElement} el
    * @param {{key: string, label: string}[]} defs
@@ -230,8 +215,7 @@ export function initAttentionView(ctx) {
   $('#paciente_rut').addEventListener('blur', (/** @type {FocusEvent} */ e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);
     if (!input.value.trim()) return;
-    const docTipo = ctx.rec.f.paciente_doc_tipo;
-    ctx.rec.f.paciente_rut = !docTipo || docTipo === 'rut' ? formatRut(input.value) : input.value.trim();
+    ctx.rec.f.paciente_rut = formatRut(input.value);
     ctx.changed();
     // Paciente ya registrado: se completan sus datos desde la ficha.
     if (ctx.fillFromPatient()) toast('Paciente registrado: se completaron sus datos');
@@ -353,7 +337,6 @@ export function syncAttentionView(ctx) {
     const el = /** @type {HTMLInputElement | HTMLSelectElement | null} */ (document.getElementById(k));
     if (el && el.value !== (rec.f[k] || '')) el.value = rec.f[k] || '';
   }
-  updateDs41Badge(rec.f);
   renderConsent(ctx);
   $$('.chip[data-k]').forEach((c) => setPressed(c, !!rec.checks[dataOf(c, 'k')]));
   $('#cxBox').hidden = !rec.checks.antecedente_cirugia;

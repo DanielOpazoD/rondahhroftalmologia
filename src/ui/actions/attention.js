@@ -148,7 +148,6 @@ export function attentionActions(ctx, store) {
       store.saveMedico({
         n: rec.f.medico_nombre,
         r: rec.f.medico_rut,
-        rnpi: rec.f.medico_rnpi,
         esp: rec.f.medico_especialidad,
         op: rec.f.operativo,
         ...nameParts(rec.f, 'medico_'),
@@ -472,7 +471,6 @@ function prefillUnattended(ctx, store) {
     Object.assign(ctx.rec.f, {
       medico_nombre: remembered.n,
       medico_rut: remembered.r || '',
-      medico_rnpi: remembered.rnpi || '',
       medico_especialidad: remembered.esp || '',
     });
     for (const k of NAME_PARTS) delete ctx.rec.f['medico_' + k];
