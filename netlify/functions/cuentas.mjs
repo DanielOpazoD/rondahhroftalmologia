@@ -5,6 +5,7 @@
  * con compatibilidad hacia atrás con SYNC_TOKEN_SHA256.
  */
 import { getStore } from '@netlify/blobs';
+import { createBlobStore } from '../../src/sync/blobStore.js';
 import { createAccounts } from '../../src/sync/accounts.js';
 
 /** @param {string | undefined} v */
@@ -13,7 +14,7 @@ const hex = (v) => (v || '').trim().toLowerCase();
 /** @param {Request} req */
 export default async (req) =>
   createAccounts({
-    store: getStore({ name: 'hhr-rondas', consistency: 'strong' }),
+    store: createBlobStore(getStore({ name: 'hhr-rondas', consistency: 'strong' })),
     secret: hex(process.env.ACCOUNTS_SERVER_SECRET) || hex(process.env.SYNC_TOKEN_SHA256),
     teamSecret: hex(process.env.SYNC_TOKEN_SHA256),
     totpSecret: hex(process.env.TOTP_ENC_KEY),

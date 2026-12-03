@@ -118,12 +118,16 @@ export function initAttentionView(ctx) {
   populateConsentSelect();
   /**
    * @param {HTMLElement} el
-   * @param {{key: string, label: string}[]} defs
+   * @param {{key: string, label: string, cie10?: string, cie10Desc?: string}[]} defs
    */
   const chips = (el, defs) => {
     setHtml(
       el,
-      html`${defs.map((d) => html`<button type="button" class="chip" data-k="${d.key}" aria-pressed="false">${d.label}</button>`)}`,
+      html`${defs.map((d) =>
+        d.cie10
+          ? html`<button type="button" class="chip" data-k="${d.key}" aria-pressed="false" title="CIE-10: ${d.cie10} — ${d.cie10Desc || d.label}">${d.label}</button>`
+          : html`<button type="button" class="chip" data-k="${d.key}" aria-pressed="false">${d.label}</button>`,
+      )}`,
     );
     el.addEventListener('click', (e) => {
       const b = closestTo(e, '.chip');

@@ -5,13 +5,14 @@
  * tests/backup.test.js). Restaurar: scripts/restore-backup.mjs (ver docs/OPERACION.md).
  */
 import { getStore } from '@netlify/blobs';
+import { createBlobStore } from '../../src/sync/blobStore.js';
 import { dailyBackup } from '../../src/sync/backup.js';
 
 export default async () => {
   const started = Date.now();
   const r = await dailyBackup({
-    source: getStore({ name: 'hhr-rondas', consistency: 'strong' }),
-    target: getStore({ name: 'hhr-rondas-respaldos', consistency: 'strong' }),
+    source: createBlobStore(getStore({ name: 'hhr-rondas', consistency: 'strong' })),
+    target: createBlobStore(getStore({ name: 'hhr-rondas-respaldos', consistency: 'strong' })),
   });
   console.log(JSON.stringify({ fn: 'respaldo', ...r, ms: Date.now() - started }));
 };
