@@ -11,7 +11,15 @@ import { prepareSave } from '../../app/attentions.js';
 import { clock } from '../../core/clock.js';
 import { makeAuditEntry, auditChanges, changesSummary } from '../../core/audit.js';
 import { toast } from '../dom.js';
-import { syncAttentionView, showValidation, renderToolbar, renderHistory, flashFields, showRemoteNotice } from '../attentionView.js';
+import {
+  syncAttentionView,
+  hasActiveAttention,
+  showValidation,
+  renderToolbar,
+  renderHistory,
+  flashFields,
+  showRemoteNotice,
+} from '../attentionView.js';
 import { uiConfirm, uiChoose } from '../modal.js';
 import { TOPICS } from '../events.js';
 
@@ -103,6 +111,7 @@ export function attentionActions(ctx, store) {
    * @param {{auto?: boolean}} [o]
    */
   async function saveNow({ auto = false } = {}) {
+    if (!hasActiveAttention(ctx.rec)) return false;
     const v = validateRecord(ctx.rec);
     if (v.errors.length) {
       if (auto) return false;
@@ -155,18 +164,6 @@ export function attentionActions(ctx, store) {
       const run = saving.then(() => (o.auto && ctx.rec.id && !ctx.dirty ? true : saveNow(o)));
       saving = run.catch(() => false);
       return run;
-    },
-
-    async newAttention() {
-      if (ctx.dirty && !(await confirmDiscard('empezar una atención nueva'))) return;
-      ctx.rec = blankRecord(store.loadMedico());
-      ctx.snap = structuredClone(ctx.rec);
-      ctx.dirty = false;
-      ctx.persist(() => store.saveDraft(ctx.rec));
-      ctx.emit(TOPICS.ATENCION);
-      syncAttentionView(ctx);
-      ctx.showTab('t-at');
-      scrollTo(0, 0);
     },
 
     /** @param {string} id */
@@ -276,7 +273,10 @@ export function attentionActions(ctx, store) {
       ctx.removeAttachmentsOf(store.loadAttachments(id));
       ctx.sync?.schedule();
       if (ctx.rec.id === id) {
-        ctx.rec.id = null;
+        ctx.rec = blankRecord(store.loadMedico());
+        ctx.snap = structuredClone(ctx.rec);
+        ctx.dirty = false;
+        ctx.persist(() => store.saveDraft(ctx.rec));
         syncAttentionView(ctx);
       }
       ctx.emit(TOPICS.DATOS);

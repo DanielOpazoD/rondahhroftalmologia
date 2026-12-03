@@ -12,7 +12,7 @@ import { blankRecord } from './core/record.js';
 import { STORAGE_KEYS as K, SEALED_KEYS } from './config/catalogs.js';
 import { createContext } from './ui/context.js';
 import { $, $$, toast, errorToast, dataOf } from './ui/dom.js';
-import { initAttentionView, syncAttentionView } from './ui/attentionView.js';
+import { initAttentionView, syncAttentionView, hasActiveAttention } from './ui/attentionView.js';
 import { initRegistryView } from './ui/registryView.js';
 import { initFilter } from './ui/statsView.js';
 import { initExportView } from './ui/exportView.js';
@@ -21,7 +21,7 @@ import { createSyncController } from './ui/syncController.js';
 import { initSyncView, renderSyncView } from './ui/syncView.js';
 import { createClock, setClock } from './core/clock.js';
 import { initCatalogView, renderCatalogSettings } from './ui/catalogView.js';
-import { initIntakeView } from './ui/intakeView.js';
+import { initPatientDialogs } from './ui/patientDialogs.js';
 import { initRutMarks } from './ui/rut.js';
 import { initUserView } from './ui/userView.js';
 import { isPractice, prefixedStorage, dbName, seedPractice, resetPractice, practiceUrl } from './ui/practice.js';
@@ -172,7 +172,7 @@ async function main() {
     ctx.reload();
     ctx.restoreDraft();
     syncAttentionView(ctx);
-    ctx.refreshLists();
+    ctx.showTab(hasActiveAttention(ctx.rec) ? 't-at' : 't-reg');
   };
   ctx.accounts = createAccountsController(ctx, { vault: pcVault });
   const lock = createLock(ctx);
@@ -191,7 +191,7 @@ async function main() {
   initSettingsView(ctx);
   initSettingsSections(ctx);
   initCatalogView(ctx);
-  initIntakeView(ctx);
+  initPatientDialogs(ctx);
   initUserView(ctx);
   initCheckView(ctx);
   initRutMarks();
@@ -219,7 +219,6 @@ async function main() {
     ctx.showTab(dataOf(t, 'tab'));
     t.focus();
   });
-  $('#bNew').addEventListener('click', () => ctx.newAttention());
   $('#bSave').addEventListener('click', () => ctx.save());
   $('#bCopy').addEventListener('click', () => ctx.copyNote(ctx.rec));
   $('#bPdf').addEventListener('click', (/** @type {MouseEvent} */ e) =>
@@ -234,7 +233,7 @@ async function main() {
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (ctx.currentTab === 't-at') ctx.save();
+      if (ctx.currentTab === 't-at' && hasActiveAttention(ctx.rec)) ctx.save();
     }
   });
   window.addEventListener('beforeunload', (e) => {
@@ -254,7 +253,7 @@ async function main() {
   renderCatalogSettings(ctx);
   syncAttentionView(ctx);
   ctx.refreshLists();
-  ctx.showTab('t-at');
+  ctx.showTab(hasActiveAttention(ctx.rec) ? 't-at' : 't-reg');
   applyPermissions(ctx);
   ctx.sync.start();
   registerServiceWorker();

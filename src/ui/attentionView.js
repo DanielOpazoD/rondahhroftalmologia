@@ -45,8 +45,17 @@ const procIdOf = (el) => dataOf(/** @type {HTMLElement} */ (el.closest('.proc'))
  */
 const editingOf = (ctx) => /** @type {Atencion} */ (ctx.rec);
 
+/**
+ * ¿Hay un paciente o atención activa cargada en la pestaña Atención?
+ * @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec
+ */
+export function hasActiveAttention(rec) {
+  return Boolean(rec.id || rec.pacienteId || rec.f.paciente_nombre?.trim() || rec.f.paciente_rut?.trim());
+}
+
 /** @param {AppContext} ctx */
 export function initAttentionView(ctx) {
+  $('#atGoPatients').addEventListener('click', () => ctx.showTab('t-reg'));
   $('#remoteClose').addEventListener('click', () => ($('#remoteBanner').hidden = true));
   /**
    * @param {HTMLElement} el
@@ -199,6 +208,9 @@ const setPressed = (b, on) => {
  */
 export function syncAttentionView(ctx) {
   const rec = ctx.rec;
+  const active = hasActiveAttention(rec);
+  $('#atEmpty').hidden = active;
+  $('#atWork').hidden = !active;
   refreshNames(rec.f);
   // El aviso de cambios de otro equipo es de una atención: se oculta al cambiar de atención.
   const notice = $('#remoteBanner');

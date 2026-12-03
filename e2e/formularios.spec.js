@@ -53,7 +53,6 @@ test('formularios: GES, IPD y receta se guardan al escribir, sobreviven a recarg
   dlg = await openForm(page, 'Receta para lentes');
   await expect(dlg.getByLabel('DP de lejos')).toHaveValue('');
   await closeForm(dlg);
-  await page.locator('#bNew').click();
   await fillPatient(page, { nombre: 'Segundo Paciente Ficticio', rut: '11.111.111-1' });
   dlg = await openForm(page, 'Constancia GES');
   await expect(dlg.getByLabel('Nombre legal', { exact: true })).toHaveValue('Segundo Paciente Ficticio');
@@ -104,9 +103,13 @@ test('formularios: botón circular fijo, menú exclusivo, ficha compacta y naveg
   await expect(page.getByRole('menuitem')).toHaveCount(3);
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
-  const ids = ['paciente_rut', 'paciente_apellido_paterno', 'paciente_apellido_materno', 'paciente_nombres'];
-  const ys = await Promise.all(ids.map(async (id) => (await page.locator('#' + id).boundingBox()).y));
+  const ids = ['paciente_rut', 'paciente_nombres', 'paciente_apellido_paterno', 'paciente_apellido_materno'];
+  const boxes = await Promise.all(ids.map((id) => page.locator('#' + id).boundingBox()));
+  const ys = boxes.map((b) => b.y);
   expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(1);
+  // Nombres precede a los apellidos en el orden visual de la primera fila.
+  expect(boxes[1].x).toBeLessThan(boxes[2].x);
+  expect(boxes[2].x).toBeLessThan(boxes[3].x);
   const height = await page.locator('#paciente_rut').evaluate((el) => el.closest('.card').getBoundingClientRect().height);
   expect(height).toBeLessThan(190);
   await tab(page, 'Pacientes');
@@ -154,7 +157,6 @@ test('formularios: si la atención pendiente no se puede guardar, conserva sus d
   await openApp(page);
   await fillPatient(page, { nombre: 'Paciente Ficticio Pendiente', rut: '12.345.678-5' });
   await page.locator('#bSave').click();
-  await page.locator('#bNew').click();
   await fillPatient(page, { nombre: 'Paciente Ficticio Seleccionado', rut: '11.111.111-1' });
   await page.locator('#bSave').click();
   await openPatient(page, 'Paciente Ficticio Pendiente');

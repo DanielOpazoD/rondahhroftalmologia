@@ -117,6 +117,25 @@ function restoreStamp(current, now) {
 }
 
 /**
+ * Ficha del paciente creada o actualizada directamente (sin crear una atención).
+ * Si la ficha existía y estaba eliminada, la restaura; si existía activa,
+ * fusiona campo a campo con los datos nuevos.
+ * @param {{fields: Record<string, string>, current?: import('../domain').Paciente | null, pacienteId: string, now: number}} o
+ * @returns {import('../domain').RegistroFusionable}
+ */
+export function buildPatient({ fields, current = null, pacienteId, now }) {
+  const clean = patientFields(fields);
+  /** @type {import('../domain').FechasPorCampo} */
+  const ft = {};
+  for (const k of PATIENT_FIELDS) if (clean[k]) ft['f.' + k] = now;
+  if (current && isDeletedPatient(current)) ft['f.' + DELETED_FIELD] = restoreStamp(current, now);
+  const candidate = { id: pacienteId, created: current?.created || now, updated: now, f: clean, ft, checks: {}, proc: {} };
+  const next = current ? mergeRecords(current, candidate) : candidate;
+  next.updated = Math.max(current?.updated || 0, now);
+  return next;
+}
+
+/**
  * Ficha del paciente actualizada con los datos de una atención, fusionada
  * campo a campo con la existente (gana lo editado más recientemente).
  * @param {import('../domain').Atencion} rec

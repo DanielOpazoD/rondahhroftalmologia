@@ -1,5 +1,14 @@
 # Cambios
 
+## 2.42.0 — 2026-12-02
+
+### Interfaz más compacta y flujo simplificado desde Pacientes
+- **Flujo unificado en 3 pestañas (`Pacientes` · `Atención` · `Reportes`):** desaparece la pestaña `Ingreso` y la app abre directamente en **Pacientes** (salvo si hay una atención en curso).
+- **Alta de pacientes desde Pacientes (`+ Ingresar paciente`):** diálogo compacto con verificador de RUT, edad automática, autocompletado de fichas existentes y **Operativo opcional** (permite crear solo la ficha —visible inmediatamente en la lista con opción *«Eliminar ficha»* si se creó por error— o dejar al paciente en cola **`Por atender`** en un operativo existente o nuevo, con botón *«Guardar y otro»*).
+- **`Nueva atención` con selector/creación de operativo:** desde la ficha del paciente en **Pacientes**, **`+ Nueva atención`** permite elegir o crear un operativo en el acto y definir la fecha antes de pasar a **Atención**.
+- **Atención enfocada en el paciente seleccionado:** se elimina el botón `Nueva` de la barra de **Atención**; sin paciente activo se muestra un estado vacío con acceso directo a **Pacientes**. Los campos de nombre quedan en orden **`Nombres · Apellido paterno · Apellido materno`**.
+- **Interfaz más compacta y limpia:** cabecera de `44 px`, barra de atención en una sola línea en escritorio, tarjetas y formulario clínico con mejor densidad y divisores finos, filtro rápido `Por atender` en Pacientes, corrección de tarjetas plegables en Ajustes y tarjeta enmarcada en el diálogo de acceso, preservando WCAG 2.1 A/AA, CSP estricta y objetivos táctiles de `44 px`.
+
 ## 2.41.0 — 2026-12-02
 
 ### Seguridad: doble autentificación obligatoria (Google Authenticator) y endurecimiento de cifrado (ADR 0017)

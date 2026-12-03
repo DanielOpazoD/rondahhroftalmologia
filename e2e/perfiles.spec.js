@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab, fillPatient, save, showPatientRecord, ajustes } from './helpers.js';
+import { openApp, tab, fillPatient, save, showPatientRecord, registerPatient, startNewAttention, ajustes } from './helpers.js';
 
 /** Crea un perfil desde Ajustes. */
 async function addProfile(page, { nombre, rol, rut = '' }) {
@@ -21,10 +21,9 @@ test('quién registra: se elige el perfil y queda en el historial; solo médicos
   await expect(page.locator('#userChip')).toHaveText('Elegir perfil');
   await expect(page.locator('#medList')).toContainText('TENS');
 
-  await tab(page, 'Atención');
+  await fillPatient(page, { nombre: 'Paciente Perfil' });
   await expect(page.locator('#medicoSel option', { hasText: 'TENS Rapa' })).toHaveCount(0);
   await expect(page.locator('#medicoSel option', { hasText: 'Dr. Hotu' })).toHaveCount(1);
-  await fillPatient(page, { nombre: 'Paciente Perfil' });
   await save(page);
   const dlg = page.locator('#dlg');
   await expect(dlg.locator('#dlgTitle')).toHaveText('¿Quién registra?');
@@ -44,30 +43,29 @@ test('quién registra: se elige el perfil y queda en el historial; solo médicos
   await page.locator('#userChip').click();
   await dlg.locator('#dlg_perfil').selectOption({ label: 'Dr. Hotu · Médico/a' });
   await dlg.getByRole('button', { name: 'Continuar' }).click();
-  await page.locator('#bNew').click();
+  await showPatientRecord(page, 'Paciente Perfil');
+  await startNewAttention(page, { fecha: '2026-12-01' });
   await expect(page.locator('#medicoSel option:checked')).toHaveText('Dr. Hotu · 10.000.013-K');
 });
 
 test('identidad: ingresado sin RUT y luego con RUT sigue siendo el mismo paciente', async ({ page }) => {
   await openApp(page);
-  await tab(page, 'Ingreso');
-  await page.locator('#ingFecha').fill('2018-04-02');
-  await page.locator('#ingFecha').dispatchEvent('change');
-  await page.locator('#ing_nombres').fill('Rosa Sin Rut');
-  await page.locator('#ingAdd').click();
-  await page.locator('#ingList .pmain', { hasText: 'Rosa Sin Rut' }).click();
+  await registerPatient(page, { nombre: 'Rosa Sin Rut', queue: true, fecha: '2018-04-02' });
+  await page.locator('#patAttentions .pmain').first().click();
   await page.locator('#paciente_rut').fill('12.345.678-5');
   await save(page);
   await expect(page.locator('#toast')).toContainText('Atención guardada');
   // Otro día la ingresan solo por RUT: la reconoce y no crea otra ficha.
-  await tab(page, 'Ingreso');
+  await tab(page, 'Pacientes');
+  await page.locator('#regAdd').click();
+  await page.locator('#ingQueue').check();
   await page.locator('#ingFecha').fill('2018-05-07');
-  await page.locator('#ingFecha').dispatchEvent('change');
   await page.locator('#ing_rut').fill('123456785');
   await page.locator('#ing_rut').blur();
   await expect(page.locator('#ingHint')).toContainText('Paciente ya registrado');
   await expect(page.locator('#ing_nombre')).toHaveValue('Rosa Sin Rut');
   await page.locator('#ingAdd').click();
+  await expect(page.locator('#patDlg')).toBeHidden();
   await showPatientRecord(page, 'Rosa Sin Rut');
   await expect(page.locator('#patAttentions .prow')).toHaveCount(2);
   // Una sola ficha en la lista (desplegada en su lugar).
@@ -78,7 +76,6 @@ test('posibles duplicados: se detectan y se unen sin perder atenciones', async (
   await openApp(page);
   await fillPatient(page, { nombre: 'Jose Perez', fecha: '2017-03-01' });
   await save(page);
-  await page.locator('#bNew').click();
   await fillPatient(page, { nombre: 'José Pérez', rut: '10.000.013-K', fecha: '2017-09-01' });
   await save(page);
   await tab(page, 'Pacientes');
@@ -90,7 +87,7 @@ test('posibles duplicados: se detectan y se unen sin perder atenciones', async (
   await page.locator('#msgDlg').getByRole('button', { name: 'Unir' }).click();
   await expect(page.locator('#toast')).toContainText('Fichas unidas');
   await expect(box).toBeHidden();
-  await expect(page.locator('#regList .prow')).toHaveCount(1);
+  await expect(page.locator('#regList .pitem')).toHaveCount(1);
   await showPatientRecord(page, 'José Pérez');
   await expect(page.locator('#patAttentions .prow')).toHaveCount(2);
 });
@@ -98,7 +95,6 @@ test('posibles duplicados: se detectan y se unen sin perder atenciones', async (
 test('quién registra: «Nuevo perfil…» desde la pregunta crea el perfil y lo usa', async ({ page }) => {
   await openApp(page);
   await addProfile(page, { nombre: 'Dr. Existente', rol: 'medico' });
-  await tab(page, 'Atención');
   await fillPatient(page, { nombre: 'Paciente Nuevo Perfil' });
   await save(page);
   const dlg = page.locator('#dlg');
@@ -120,8 +116,8 @@ test('quién registra: el guardado automático no reemplaza la pregunta abierta'
   // abría una segunda pregunta que reemplazaba al formulario «Nuevo perfil».
   await openApp(page);
   await addProfile(page, { nombre: 'Dr. Existente', rol: 'medico' });
-  await tab(page, 'Atención');
   await fillPatient(page, { nombre: 'Paciente Espera' });
+  await page.locator('#plan').fill('Pendiente');
   await save(page);
   const dlg = page.locator('#dlg');
   await dlg.locator('#dlg_perfil').selectOption({ label: '＋ Nuevo perfil…' });

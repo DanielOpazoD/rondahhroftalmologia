@@ -1,9 +1,11 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab, showPatientRecord } from './helpers.js';
+import { openApp, tab, fillPatient, showPatientRecord, startNewAttention } from './helpers.js';
 
 test('guardado automático: lo escrito se guarda solo tras una pausa, sin pulsar Guardar', async ({ page }) => {
   await openApp(page);
+  await fillPatient(page, { nombre: 'Paciente Automático' });
   // Sin nombre ni RUT aún no se puede guardar: la barra dice por qué.
+  await page.locator('#paciente_nombres').fill('');
   await page.locator('#od_pio').fill('17');
   await expect(page.locator('#tbState')).toContainText('Sin guardar');
   await page.locator('#paciente_nombres').fill('Paciente Automático');
@@ -29,10 +31,13 @@ test('guardado automático: lo escrito se guarda solo tras una pausa, sin pulsar
 test('guardado automático: no duplica una atención del mismo paciente ese día', async ({ page }) => {
   await page.clock.install(); // el reloj avanza a mano: comprobar que algo NO pasa sin esperar de verdad
   await openApp(page);
-  await page.locator('#paciente_nombres').fill('Paciente Único');
+  await fillPatient(page, { nombre: 'Paciente Único', fecha: '2026-11-14' });
+  await page.locator('#plan').fill('Primera consulta');
+  await page.clock.runFor(2000);
   await expect(page.locator('#tbState')).toHaveText('Guardada', { timeout: 5000 });
-  await page.locator('#bNew').click();
-  await page.locator('#paciente_nombres').fill('Paciente Único');
+  await showPatientRecord(page, 'Paciente Único');
+  await startNewAttention(page, { fecha: '2026-11-14' });
+  await page.locator('#plan').fill('Intento duplicado');
   await expect(page.locator('#tbState')).toContainText('continúa en la atención existente', { timeout: 5000 });
   await page.clock.runFor(2000); // más que la pausa del guardado automático (1,2 s)
   await tab(page, 'Pacientes');

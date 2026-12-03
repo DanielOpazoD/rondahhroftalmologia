@@ -176,6 +176,7 @@ export function createStore(storage, repo) {
     upsertPatient: (p) => repo.upsertPatient(p),
     /** @type {Repo['savePatients']} */
     savePatients: (list) => repo.savePatients(list),
+    flush: () => repo.flush(),
 
     /** Identificador estable de este equipo (para la bitácora). */
     loadDeviceId() {

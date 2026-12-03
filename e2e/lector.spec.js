@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab } from './helpers.js';
+import { openApp, tab, fillPatient } from './helpers.js';
 
 /**
  * Lo que anuncia un lector de pantalla: el árbol de accesibilidad (roles,
@@ -12,9 +12,8 @@ test('pestañas: nombre de cada una y cuál está activa, sin «imagen» de los 
   await openApp(page);
   await expect(page.getByRole('tablist')).toMatchAriaSnapshot(`
     - tablist "Secciones":
-      - tab "Ingreso"
-      - tab "Atención" [selected]
-      - tab "Pacientes"
+      - tab "Pacientes" [selected]
+      - tab "Atención"
       - tab "Reportes"
   `);
   // Ajustes: el logo del hospital (botón con nombre).
@@ -24,25 +23,26 @@ test('pestañas: nombre de cada una y cuál está activa, sin «imagen» de los 
 
 test('barra de la atención: botones con nombre y estado del guardado anunciado', async ({ page }) => {
   await openApp(page);
+  await fillPatient(page, { nombre: 'Paciente Lector' });
   await expect(page.locator('.toolbar')).toMatchAriaSnapshot(`
     - status: Sin datos
-    - button "Nueva atención"
     - button "Copiar nota para Eloísa"
     - button "Descargar PDF"
     - button "Guardar"
   `);
-  await page.locator('#paciente_nombres').fill('Paciente Lector');
+  await page.locator('#plan').fill('Control');
   await expect(page.getByRole('status').filter({ hasText: 'Guardada' })).toBeVisible({ timeout: 5000 });
 });
 
 test('formulario: campos con etiqueta, sexo con nombre completo y errores asociados', async ({ page }) => {
   await openApp(page);
-  await expect(page.locator('#t-at .card').nth(1)).toMatchAriaSnapshot(`
+  await fillPatient(page, { nombre: 'Paciente Lector' });
+  await expect(page.locator('#atWork .card').nth(1)).toMatchAriaSnapshot(`
     - heading "Paciente" [level=2]
     - textbox "RUT"
+    - textbox "Nombres"
     - textbox "Apellido paterno"
     - textbox "Apellido materno"
-    - textbox "Nombres"
     - textbox "Fecha de nacimiento"
     - textbox "Edad"
     - group "Sexo":
@@ -51,6 +51,7 @@ test('formulario: campos con etiqueta, sexo con nombre completo y errores asocia
       - button "Otro / no informa"
     - textbox "Fono"
   `);
+  await page.locator('#paciente_nombres').fill('');
   await page.locator('#bSave').click();
   await expect(page.getByRole('textbox', { name: 'Nombres', exact: true })).toHaveAccessibleDescription('Requerido (nombre o RUT)');
 });

@@ -10,6 +10,7 @@ import { diagnosesList, proceduresDone } from '../specialties/activa/index.js';
 import { $, dataOf } from './dom.js';
 import { html, setHtml, join } from './html.js';
 import { icon } from './icons.js';
+import { openPatientDialog, openNewAttentionDialog } from './patientDialogs.js';
 
 /** @typedef {import('./context.js').AppContext} AppContext */
 /** @typedef {import('../domain').AtencionGuardada} AtencionGuardada */
@@ -27,13 +28,29 @@ const closestTo = (e, sel) => /** @type {HTMLElement | null} */ (/** @type {Elem
 const PAGE = 500;
 /** Cuántos se muestran ahora (sube con «Mostrar más»). */
 let shown = PAGE;
+/** Filtro rápido: solo pacientes con alguna atención pendiente («Por atender»). */
+let onlyPending = false;
+
+/** Fecha YYYY-MM-DD para ordenar una ficha sin atenciones (la de creación/edición). @param {Paciente} p */
+const patientDate = (p) => (p.updated || p.created ? new Date(p.updated || p.created).toISOString().slice(0, 10) : '');
 
 /** @param {AppContext} ctx */
 export function initRegistryView(ctx) {
   ctx.openPatientId = null;
+  onlyPending = false;
   // Una búsqueda o un operativo nuevos vuelven a la primera página.
   $('#regSearch').addEventListener('input', () => ((shown = PAGE), renderRegistry(ctx)));
   $('#regOp').addEventListener('change', () => ((shown = PAGE), renderRegistry(ctx)));
+  $('#regPend').addEventListener('click', () => {
+    onlyPending = !onlyPending;
+    shown = PAGE;
+    renderRegistry(ctx);
+  });
+  $('#regAdd').addEventListener('click', () =>
+    openPatientDialog(ctx, {
+      onSaved: (id) => revealPatient(ctx, id),
+    }),
+  );
   $('#regList').addEventListener('click', (/** @type {MouseEvent} */ e) => {
     const b = closestTo(e, 'button[data-p]');
     if (b) return togglePatient(ctx, dataOf(b, 'p'));
@@ -44,8 +61,9 @@ export function initRegistryView(ctx) {
       // El botón se reemplaza al dibujar: el foco pasa a la primera fila nueva (no se pierde en la página).
       return /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('#regList button[data-p]'))[first]?.focus();
     }
-    if (closestTo(e, '#patNew')) return ctx.openPatientId && ctx.newAttentionFor(ctx.openPatientId);
+    if (closestTo(e, '#patNew')) return ctx.openPatientId && openNewAttentionDialog(ctx, ctx.openPatientId);
     if (closestTo(e, '#patEdit')) return ctx.openPatientId && ctx.editPatient(ctx.openPatientId);
+    if (closestTo(e, '#patDel')) return ctx.openPatientId && void ctx.deletePatient(ctx.openPatientId);
     attentionAction(ctx, /** @type {HTMLButtonElement | null} */ (closestTo(e, '#patAttentions button[data-a]')));
   });
   $('#dupList').addEventListener('click', (/** @type {MouseEvent} */ e) => {
@@ -54,10 +72,6 @@ export function initRegistryView(ctx) {
     if (b.dataset.a === 'merge') ctx.mergePatients(dataOf(b, 'keep'), dataOf(b, 'drop'));
     if (b.dataset.a === 'distinct') ctx.notDuplicates(dataOf(b, 'keep'), dataOf(b, 'drop'));
     if (b.dataset.a === 'view') revealPatient(ctx, dataOf(b, 'p'));
-  });
-  $('#orphList').addEventListener('click', (/** @type {MouseEvent} */ e) => {
-    const b = closestTo(e, 'button[data-a]');
-    if (b?.dataset.a === 'delp') void ctx.deletePatient(dataOf(b, 'p'));
   });
 }
 
@@ -131,13 +145,14 @@ function togglePatient(ctx, id) {
 }
 
 /**
- * Despliega una ficha aunque la búsqueda la oculte (p. ej. desde «Posibles duplicados»).
+ * Despliega una ficha aunque la búsqueda o filtros la oculten (p. ej. tras ingresar o desde «Posibles duplicados»).
  * @param {AppContext} ctx
  * @param {string} id
  */
 function revealPatient(ctx, id) {
   $('#regSearch').value = '';
   $('#regOp').value = '';
+  onlyPending = false;
   shown = PAGE;
   ctx.openPatientId = null;
   togglePatient(ctx, id);
@@ -149,6 +164,31 @@ function focusPatient(id) {
   if (!row) return;
   row.focus({ preventScroll: true });
   row.scrollIntoView?.({ block: 'nearest' });
+}
+
+/**
+ * Actualiza el chip «Por atender» y el contador complementario según los pendientes visibles.
+ * @param {number} pendingCount
+ */
+function renderPendingFilter(pendingCount) {
+  const btn = $('#regPend');
+  btn.hidden = !pendingCount && !onlyPending;
+  btn.classList.toggle('on', onlyPending);
+  btn.setAttribute('aria-pressed', String(onlyPending));
+  btn.textContent = pendingCount ? `Por atender · ${pendingCount}` : 'Por atender';
+  $('#regPendInfo').textContent = pendingCount ? ` · ${pendingCount} por atender` : '';
+}
+
+/**
+ * Compara dos filas de pacientes: más reciente primero (fecha de última atención o
+ * fecha de alta si aún no tiene atenciones) y, a igualdad, alfabético.
+ * @param {{p: Paciente, recs: AtencionGuardada[]}} a
+ * @param {{p: Paciente, recs: AtencionGuardada[]}} b
+ */
+function comparePatients(a, b) {
+  const da = a.recs[0]?.f.fecha_atencion || patientDate(a.p);
+  const db = b.recs[0]?.f.fecha_atencion || patientDate(b.p);
+  return compareCode(db, da) || compareEs(patientLabel(a.p), patientLabel(b.p));
 }
 
 /** @param {AppContext} ctx */
@@ -169,26 +209,26 @@ export function renderRegistry(ctx) {
   const all = ctx.store.loadPatients();
   const byId = patientsById(all);
   renderDuplicates(ctx, byId, groups);
-  renderOrphans(ctx, all, byId, groups);
   const q = $('#regSearch').value.trim();
   const op = sel.value;
-  const patients = all
-    // Las fichas unidas a otra no se muestran (sus atenciones ya están en la vigente).
+  const active = all
+    // Las fichas unidas a otra o eliminadas no se muestran.
     .filter((p) => isCanonicalPatient(byId, p) && !isDeletedPatient(p))
-    .map((p) => ({ p, recs: groups.get(p.id) || [] }))
-    .filter(({ p, recs }) => recs.length && matchesQuery(p, q) && (!op || recs.some((r) => r.f.operativo === op)))
-    .sort(
-      (a, b) =>
-        compareCode(b.recs[0].f.fecha_atencion || '', a.recs[0].f.fecha_atencion || '') || compareEs(patientLabel(a.p), patientLabel(b.p)),
-    );
+    .map((p) => ({ p, recs: groups.get(p.id) || [] }));
+  const inOp = active.filter(({ recs }) => !op || recs.some((r) => r.f.operativo === op));
+  const pendingTotal = inOp.filter(({ recs }) => recs.some((r) => !isAttended(r))).length;
+  renderPendingFilter(pendingTotal);
+  const patients = inOp
+    .filter(({ p, recs }) => matchesQuery(p, q) && (!onlyPending || recs.some((r) => !isAttended(r))))
+    .sort(comparePatients);
   $('#regCount').textContent = String(patients.length);
   // La ficha desplegada siempre se dibuja, aunque esté más allá de las páginas mostradas.
   const openAt = ctx.openPatientId ? patients.findIndex(({ p }) => p.id === ctx.openPatientId) : -1;
   if (openAt >= shown) shown = (Math.floor(openAt / PAGE) + 1) * PAGE;
   if (!patients.length) {
-    const empty = ctx.records.length
-      ? 'Sin resultados para esta búsqueda.'
-      : html`Aún no hay pacientes.<br>Ingrésalos en la pestaña Ingreso o desde una atención.`;
+    const empty = active.length
+      ? 'Sin resultados para este filtro.'
+      : html`Aún no hay pacientes.<br>Usa «Ingresar paciente» para agregar el primero.`;
     setHtml($('#regList'), html`<div class="empty">${empty}</div>`);
     return;
   }
@@ -249,30 +289,48 @@ function initials(p) {
   ).toUpperCase();
 }
 
+/** Etiquetas de estado y diagnósticos para la fila de un paciente. @param {AtencionGuardada[]} recs */
+function rowTags(recs) {
+  if (!recs.length) return html`<span class="tag soft">Sin atenciones</span>`;
+  const dx = diagnosesList(recs[0], { withOthers: false }).slice(0, 2);
+  const pending = recs.some((r) => !isAttended(r));
+  return html`${pending ? html`<span class="state pend">Por atender</span>` : ''}${dx.map((d) => html`<span class="tag">${d}</span>`)}`;
+}
+
+/** Resumen de fecha y cantidad de atenciones para la columna derecha de una fila. @param {AtencionGuardada[]} recs */
+function rowLast(recs) {
+  if (!recs.length) return { date: 'Ficha nueva', count: 'Sin atenciones' };
+  return {
+    date: fmtDate(recs[0].f.fecha_atencion) || 'Sin fecha',
+    count: `${recs.length} ${recs.length === 1 ? 'atención' : 'atenciones'}`,
+  };
+}
+
+/** Línea secundaria de la fila: RUT, edad y sexo. @param {Paciente} p @param {AtencionGuardada | undefined} last */
+function rowMeta(p, last) {
+  const age = ageNow(p, last?.f.paciente_edad);
+  return [p.f.paciente_rut || 'sin RUT', age !== '' && age != null ? `${age} años` : '', sexLabel(p.f.paciente_sexo)]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /**
  * Fila de un paciente y, si está desplegado, su ficha y sus atenciones debajo.
  * @param {AppContext} ctx
  * @param {Paciente} p
- * @param {AtencionGuardada[]} recs de la más reciente a la más antigua (al menos una)
+ * @param {AtencionGuardada[]} recs de la más reciente a la más antigua (puede estar vacía)
  */
 function patientRow(ctx, p, recs) {
   const open = ctx.openPatientId === p.id;
-  const last = recs[0];
-  const age = ageNow(p, last.f.paciente_edad);
-  const meta = [p.f.paciente_rut || 'sin RUT', age !== '' && age != null ? `${age} años` : '', sexLabel(p.f.paciente_sexo)]
-    .filter(Boolean)
-    .join(' · ');
-  const dx = diagnosesList(last, { withOthers: false }).slice(0, 2);
-  const pending = recs.some((r) => !isAttended(r));
-  const count = `${recs.length} ${recs.length === 1 ? 'atención' : 'atenciones'}`;
+  const last = rowLast(recs);
   return html`<div class="pitem${open ? ' open' : ''}">
     <div class="prow">
       <button type="button" class="pmain ppat" data-p="${p.id}" aria-expanded="${open ? 'true' : 'false'}" title="${open ? 'Plegar' : 'Ver atenciones'}">
         <span class="pavatar" aria-hidden="true">${initials(p)}</span>
         <span class="pname">${patientLabel(p)}</span>
-        <span class="pmeta">${meta}</span>
-        <span class="ptags">${pending ? html`<span class="state pend">Por atender</span>` : ''}${dx.map((d) => html`<span class="tag">${d}</span>`)}</span>
-        <span class="plast"><span>${fmtDate(last.f.fecha_atencion) || 'Sin fecha'}</span><small>${count}</small></span>
+        <span class="pmeta">${rowMeta(p, recs[0])}</span>
+        <span class="ptags">${rowTags(recs)}</span>
+        <span class="plast"><span>${last.date}</span><small>${last.count}</small></span>
         <svg class="chev" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
       </button>
     </div>
@@ -289,12 +347,16 @@ function patientRow(ctx, p, recs) {
 function patientDetail(ctx, p, recs) {
   const meta = patientMeta(p);
   const summary = patientSummary(recs, ctx.especialidadNombre);
-  const rows = recs.map((r) => attentionRow(ctx, r));
+  const rows = recs.length ? recs.map((r) => attentionRow(ctx, r)) : html`<p class="hint patempty">Sin atenciones registradas aún.</p>`;
+  const delBtn = !recs.length
+    ? html`<button type="button" class="btn d sm" id="patDel" title="Eliminar ficha" aria-label="Eliminar ficha de ${patientLabel(p)}">${icon('trash')}Eliminar ficha</button>`
+    : '';
   return html`<div class="pdetail">
     <div class="patcard" id="patCard">
       <div id="patCardInfo"><h2 class="vh">${patientLabel(p)}</h2><div class="patmeta">${join(meta, ' · ')}</div>${summary ? html`<div class="patsum">${summary}</div>` : ''}</div>
       <div class="row u-gap8">
         <button type="button" class="btn sm" id="patEdit">${icon('edit')}Editar datos</button>
+        ${delBtn}
         <button type="button" class="btn p sm" id="patNew" data-perm="clinico">${icon('plus')}Nueva atención</button>
       </div>
     </div>
@@ -329,39 +391,9 @@ function attentionRow(ctx, r) {
     <div class="pact">
       <button type="button" class="ib sm" data-a="copy" data-id="${r.id}" title="Copiar nota" aria-label="Copiar nota">${icon('copy')}</button>
       <button type="button" class="ib sm" data-a="pdf" data-id="${r.id}" title="Descargar PDF" aria-label="Descargar PDF" aria-haspopup="menu">${icon('pdf')}</button>
-      <button type="button" class="ib sm danger" data-perm="clinico" data-a="del" data-id="${r.id}" title="Eliminar" aria-label="Eliminar atención">${icon('trash')}</button>
+      <button type="button" class="ib sm danger"${done ? html` data-perm="clinico"` : ''} data-a="del" data-id="${r.id}" title="Eliminar" aria-label="Eliminar atención">${icon('trash')}</button>
     </div>
   </div>`;
-}
-
-/**
- * Fichas sin atenciones en esta especialidad (p. ej. creadas por error, o
- * cuya única atención se eliminó): se pueden eliminar.
- * @param {AppContext} ctx
- * @param {Paciente[]} all
- * @param {Map<string, Paciente>} byId
- * @param {PorPaciente} groups
- */
-function renderOrphans(ctx, all, byId, groups) {
-  // `all` ya viene ordenada por nombre.
-  const list = all.filter((p) => isCanonicalPatient(byId, p) && !isDeletedPatient(p) && !(groups.get(p.id) || []).length);
-  $('#orphBox').hidden = !list.length;
-  if (!list.length) return;
-  $('#orphTitle').textContent = `${list.length} ${list.length === 1 ? 'ficha sin atenciones' : 'fichas sin atenciones'}`;
-  setHtml(
-    $('#orphList'),
-    html`${list.map(
-      (p) => html`<div class="prow">
-        <div class="pmain static">
-          <span class="pname">${patientLabel(p)}</span>
-          <span class="pmeta">${join([p.f.paciente_rut || 'sin RUT', p.f.paciente_fnac && fmtDate(p.f.paciente_fnac)].filter(Boolean), ' · ')}</span>
-        </div>
-        <div class="pact">
-          <button type="button" class="ib sm danger" data-a="delp" data-p="${p.id}" title="Eliminar ficha" aria-label="Eliminar ficha de ${patientLabel(p)}">${icon('trash')}</button>
-        </div>
-      </div>`,
-    )}`,
-  );
 }
 
 /**

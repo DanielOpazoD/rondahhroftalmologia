@@ -1,11 +1,10 @@
 import { test, expect } from './fixtures.js';
-import { openApp, tab, fillPatient, save, openPatient, showPatientRecord, ajustes } from './helpers.js';
+import { openApp, tab, fillPatient, save, openPatient, showPatientRecord, startNewAttention, ajustes } from './helpers.js';
 
 test.beforeEach(async ({ page }) => openApp(page));
 
 test('guardar una atención completa y verla en Pacientes', async ({ page }) => {
   await fillPatient(page, { nombre: 'Ana Tuki Prueba', rut: '123456785' });
-  await page.locator('#paciente_rut').blur();
   await expect(page.locator('#paciente_rut')).toHaveValue('12.345.678-5');
   await page.locator('#sexSeg button[data-v="F"]').click();
   await page.locator('#dxChips .chip[data-k="diagnostico_glaucoma"]').click();
@@ -25,12 +24,16 @@ test('guardar una atención completa y verla en Pacientes', async ({ page }) => 
 });
 
 test('no guarda sin nombre ni RUT y lo indica junto al campo', async ({ page }) => {
+  await fillPatient(page, { nombre: 'Temporal' });
+  await page.locator('#paciente_nombres').fill('');
   await save(page);
   await expect(page.locator('[data-msg="paciente_nombres"]')).toHaveText('Requerido (nombre o RUT)');
   await expect(page.locator('#paciente_nombres')).toHaveClass(/invalid/);
 });
 
 test('validar la atención no borra los mensajes de error de otras pantallas', async ({ page }) => {
+  await fillPatient(page, { nombre: 'Temporal' });
+  await page.locator('#paciente_nombres').fill('');
   // #usersErr (Ajustes → Usuarios) también es un .msg, pero no de un campo de la atención.
   await page.evaluate(() => {
     const err = /** @type {HTMLElement} */ (document.querySelector('#usersErr'));
@@ -85,6 +88,7 @@ test('eliminar pide confirmación con el diálogo de la app', async ({ page }) =
 });
 
 test('crear un médico desde el menú rellena la atención', async ({ page }) => {
+  await fillPatient(page, { nombre: 'Con Medico' });
   await page.locator('#medicoSel').selectOption('__nuevo');
   const dlg = page.locator('#dlg');
   await expect(dlg).toBeVisible();
@@ -96,7 +100,6 @@ test('crear un médico desde el menú rellena la atención', async ({ page }) =>
   await dlg.getByRole('button', { name: 'Guardar' }).click();
   await expect(dlg).toBeHidden();
   await expect(page.locator('#medicoSel option:checked')).toHaveText('Dra. Prueba E2E · 12.345.678-5');
-  await fillPatient(page, { nombre: 'Con Medico' });
   await save(page);
   // Hay perfiles: la primera vez se pregunta quién registra.
   await expect(dlg.locator('#dlgTitle')).toHaveText('¿Quién registra?');
@@ -143,29 +146,24 @@ test('la política de seguridad bloquea scripts inyectados', async ({ page }) =>
   expect(violations.length).toBeGreaterThan(0);
 });
 
-test('ficha creada por error: aparece en «sin atenciones» y se elimina; volver a usarla la restaura', async ({ page }) => {
+test('ficha sin atenciones: se muestra con «Eliminar ficha» y volver a ingresarla la restaura', async ({ page }) => {
   await fillPatient(page, { nombre: 'Ficha Por Error' });
   await save(page);
   await showPatientRecord(page, 'Ficha Por Error');
   await page.locator('#patAttentions .prow').first().locator('[data-a="del"]').click();
   await page.locator('#msgDlg').getByRole('button', { name: 'Eliminar' }).click();
-  // Sin atenciones, deja la lista (se despliega en su lugar: no hay que «volver»).
-  await expect(page.locator('#regList button[data-p]', { hasText: 'Ficha Por Error' })).toHaveCount(0);
-  const box = page.locator('#orphBox');
-  await expect(box).toBeVisible();
-  await expect(page.locator('#orphTitle')).toHaveText('1 ficha sin atenciones');
-  await box.locator('summary').click();
-  await box.getByRole('button', { name: 'Eliminar ficha de Ficha Por Error' }).click();
+  // Sin atenciones, sigue visible en la lista con opción de eliminar la ficha.
+  await expect(page.locator('#regList button[data-p]', { hasText: 'Ficha Por Error' })).toContainText('Sin atenciones');
+  await page.locator('#patDel').click();
   await expect(page.locator('#msgTitle')).toHaveText('Eliminar ficha');
   await page.locator('#msgDlg').getByRole('button', { name: 'Eliminar ficha' }).click();
   await expect(page.locator('#toast')).toHaveText('Ficha eliminada');
-  await expect(box).toBeHidden();
+  await expect(page.locator('#regList button[data-p]', { hasText: 'Ficha Por Error' })).toHaveCount(0);
   // Persiste al recargar.
   await page.reload();
   await tab(page, 'Pacientes');
-  await expect(page.locator('#orphBox')).toBeHidden();
-  // Una atención nueva del mismo paciente la vuelve a usar: reaparece.
-  await tab(page, 'Atención');
+  await expect(page.locator('#regList button[data-p]', { hasText: 'Ficha Por Error' })).toHaveCount(0);
+  // Volver a ingresarla y atenderla la restaura.
   await fillPatient(page, { nombre: 'Ficha Por Error' });
   await save(page);
   await showPatientRecord(page, 'Ficha Por Error');
@@ -264,12 +262,10 @@ test('editar datos del paciente: corrige RUT y nombre en la ficha y sus atencion
   await expect(page.locator('#paciente_apellido_paterno')).toHaveValue('Pérez');
   await page.locator('#histCard summary').click();
   await expect(page.locator('#histList')).toContainText('12.345.678-5');
-  // Continuidad: una atención nueva con el RUT corregido llega a la MISMA ficha.
-  await page.locator('#bNew').click();
-  await page.locator('#fecha_atencion').fill('2026-12-01');
-  await page.locator('#paciente_rut').fill('12.345.678-5');
-  await page.locator('#paciente_rut').blur();
-  // Al escribir el RUT corregido, la app completa los datos desde la ficha.
+  // Continuidad: una atención nueva desde Pacientes con el RUT corregido llega a la MISMA ficha.
+  await showPatientRecord(page, 'Pérez Juan');
+  await startNewAttention(page, { fecha: '2026-12-01' });
+  await expect(page.locator('#paciente_rut')).toHaveValue('12.345.678-5');
   await expect(page.locator('#paciente_apellido_paterno')).toHaveValue('Pérez');
   await expect(page.locator('#paciente_nombres')).toHaveValue('Juan');
   await save(page);
@@ -279,8 +275,6 @@ test('editar datos del paciente: corrige RUT y nombre en la ficha y sus atencion
 
 test('pacientes: cada ficha se despliega en la misma lista, una a la vez, sin otra pantalla', async ({ page }) => {
   for (const nombre of ['Ana Primera', 'Berta Segunda']) {
-    await tab(page, 'Atención');
-    await page.locator('#bNew').click();
     await fillPatient(page, { nombre });
     await save(page);
   }
