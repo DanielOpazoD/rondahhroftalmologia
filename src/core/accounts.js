@@ -2,17 +2,16 @@
  * Cuentas de usuario: reglas puras (sin red ni almacenamiento). Ver ADR 0014.
  *
  * - Una cuenta se identifica por el RUT de la persona.
- * - La clave inicial es el RUT sin dígito verificador; sirve solo para el
- *   primer ingreso (que exige cambiarla) y vence a las INITIAL_PASSWORD_HOURS (24 h
- *   desde 2.31.0; antes 7 días): quien conozca el RUT tiene una ventana corta.
+ * - La clave inicial es una clave temporal ALEATORIA de un solo uso (formato
+ *   `XXXXX-XXXXX`, 50 bits Crockford Base32) que vence a las INITIAL_PASSWORD_HOURS (12 h):
+ *   se muestra una sola vez al crear/restablecer la cuenta y exige cambiarla al entrar.
  * - Clave nueva: al menos 8 caracteres, con 1 mayúscula, 1 número y 1 símbolo,
- *   y distinta de la inicial y de la actual (desde 2.28.0; antes, 6 caracteres
- *   sin símbolo). Una clave anterior que no cumple se cambia al entrar.
+ *   y distinta del RUT y de la clave actual/temporal.
  */
 import { cleanRut, isValidRut, rutKey } from './format.js';
 
-/** Horas que dura la clave inicial sin usarse. */
-export const INITIAL_PASSWORD_HOURS = 24;
+/** Horas que dura la clave temporal inicial sin usarse. */
+export const INITIAL_PASSWORD_HOURS = 12;
 /** Minutos que dura un desafío de segundo factor (2FA) al iniciar sesión. */
 export const CHALLENGE_MS = 5 * 60_000;
 /** Minutos que dura una configuración pendiente de Google Authenticator. */
@@ -41,16 +40,23 @@ export function newUserId(rng = (n) => globalThis.crypto.getRandomValues(new Uin
 
 /**
  * Parte numérica del RUT, sin dígito verificador ni ceros a la izquierda:
- * «17.752.753-K» → «17752753». Es la clave inicial.
+ * «17.752.753-K» → «17752753». Se prohíbe usarla como clave.
  * @param {unknown} rut
  */
-export function rutBody(rut) {
+function rutBody(rut) {
   const c = cleanRut(rut);
   return c.length < 2 ? '' : c.slice(0, -1).replace(/^0+/, '');
 }
 
-/** Clave inicial de una cuenta (el RUT sin dígito verificador). @param {unknown} rut */
-export const initialPassword = (rut) => rutBody(rut);
+/**
+ * Genera una clave temporal aleatoria de un solo uso (10 caracteres Crockford Base32,
+ * formato `XXXXX-XXXXX`, 50 bits de entropía; sin caracteres ambiguos I/L/O/U).
+ * @param {(n: number) => Uint8Array} [rng]
+ */
+export function generateTempPassword(rng = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n))) {
+  const chars = Array.from(rng(10), (b) => BACKUP_ALPHABET[b & 31]).join('');
+  return `${chars.slice(0, 5)}-${chars.slice(5)}`;
+}
 
 /**
  * RUT canónico para identificar la cuenta («17752753-K»), o '' si no es válido.
@@ -60,11 +66,18 @@ export function accountRut(rut) {
   return isValidRut(rut) ? rutKey(rut) : '';
 }
 
+/** @type {[RegExp, string][]} */
+const PASSWORD_CHAR_RULES = [
+  [/[A-ZÁÉÍÓÚÜÑ]/, 'La clave debe tener al menos una mayúscula.'],
+  [/[0-9]/, 'La clave debe tener al menos un número.'],
+  [/[^\p{L}\p{N}\s]/u, 'La clave debe tener al menos un símbolo (por ejemplo ! ? # . -).'],
+];
+
 /**
  * ¿Sirve como clave nueva? Devuelve el motivo si no.
  * @param {unknown} password
- * @param {{rut?: unknown, current?: string}} [o] RUT de la cuenta (la clave no puede ser la inicial)
- *   y clave actual (la nueva debe ser distinta). La regla de la clave actual
+ * @param {{rut?: unknown, current?: string}} [o] RUT de la cuenta (no puede incluir su cuerpo)
+ *   y clave actual o temporal (la nueva debe ser distinta). La regla de la clave actual
  *   solo se puede revisar aquí: el servidor recibe la clave nueva ya derivada
  *   con otra sal y no puede compararlas.
  * @returns {string | null}
@@ -73,10 +86,10 @@ export function passwordProblem(password, { rut, current } = {}) {
   const p = typeof password === 'string' ? password : '';
   if (p.length < PASSWORD_MIN) return `La clave debe tener al menos ${PASSWORD_MIN} caracteres.`;
   if (p.length > PASSWORD_MAX) return `La clave puede tener como máximo ${PASSWORD_MAX} caracteres.`;
-  if (!/[A-ZÁÉÍÓÚÜÑ]/.test(p)) return 'La clave debe tener al menos una mayúscula.';
-  if (!/[0-9]/.test(p)) return 'La clave debe tener al menos un número.';
-  if (!/[^\p{L}\p{N}\s]/u.test(p)) return 'La clave debe tener al menos un símbolo (por ejemplo ! ? # . -).';
-  if (rut && p === initialPassword(rut)) return 'La clave nueva no puede ser la inicial (tu RUT).';
+  const missing = PASSWORD_CHAR_RULES.find(([re]) => !re.test(p));
+  if (missing) return missing[1];
+  const body = rut ? rutBody(rut) : '';
+  if (body && p.includes(body)) return 'La clave nueva no puede contener tu RUT.';
   if (current && p === current) return 'La clave nueva debe ser distinta de la actual.';
   return null;
 }

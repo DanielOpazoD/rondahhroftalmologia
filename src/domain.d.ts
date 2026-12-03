@@ -169,7 +169,7 @@ export interface AuditChange {
 export interface AuditEntry {
   id: string;
   at: number;
-  tipo: 'ingresada' | 'creada' | 'editada' | 'eliminada';
+  tipo: 'ingresada' | 'creada' | 'editada' | 'anulada' | 'eliminada';
   equipo: string;
   equipoId: string;
   autor?: string;

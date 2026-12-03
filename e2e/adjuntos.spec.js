@@ -156,7 +156,8 @@ test('seguridad: un SVG o HTML adjunto se descarga, nunca se abre (no ejecuta sc
   expect(opened).toBe(0);
 });
 
-test('respaldo con adjuntos: se descarga como ZIP y al importarlo en otro equipo trae el contenido', async ({ browser }) => {
+test('respaldo cifrado con adjuntos: se cifra con AES-256-GCM y al importarlo en otro equipo trae el contenido', async ({ browser }) => {
+  const { readFileSync } = await import('node:fs');
   const [ca, cb] = await Promise.all([browser.newContext(), browser.newContext()]);
   const [A, B] = await Promise.all([ca.newPage(), cb.newPage()]);
   await openApp(A);
@@ -166,14 +167,25 @@ test('respaldo con adjuntos: se descarga como ZIP y al importarlo en otro equipo
   await attach(A, [{ name: 'retina.png', mimeType: 'image/png', buffer: PNG }]);
   await expect(A.locator('#attCount')).toHaveText('1');
   await ajustes(A, 'Datos');
-  const [dl] = await Promise.all([A.waitForEvent('download'), A.locator('#bkExp').click()]);
-  expect(dl.suggestedFilename()).toMatch(/^respaldo_oftalmo_.*\.zip$/);
+  await A.locator('#bkExp').click();
+  await expect(A.locator('#dlgTitle')).toHaveText('Cifrar respaldo');
+  await A.locator('#dlg_pass').fill('Respaldo#2026');
+  await A.locator('#dlg_pass2').fill('Respaldo#2026');
+  const [dl] = await Promise.all([A.waitForEvent('download'), A.locator('#dlgOk').click()]);
+  expect(dl.suggestedFilename()).toMatch(/^respaldo_oftalmo_.*\.hhrbk\.json$/);
   await expect(A.locator('#toast')).toContainText('con 1 adjunto');
-  // Otro equipo, sin sincronización: importa el ZIP.
+  const bkPath = await dl.path();
+  const rawBk = readFileSync(bkPath, 'utf8');
+  expect(rawBk).toContain('"formato":"cifrado"');
+  expect(rawBk).not.toContain('Paciente Respaldo Adjuntos');
+  // Otro equipo, sin sincronización: descifra e importa el respaldo con adjuntos.
   await openApp(B);
   await ajustes(B, 'Datos');
-  await B.locator('#bkImp').setInputFiles(await dl.path());
-  await expect(B.locator('#msgDlg')).toContainText('1 adjunto(s) nuevo(s)');
+  await B.locator('#bkImp').setInputFiles(bkPath);
+  await expect(B.locator('#dlgTitle')).toHaveText('Respaldo cifrado');
+  await B.locator('#dlg_pass').fill('Respaldo#2026');
+  await B.locator('#dlgOk').click();
+  await expect(B.locator('#msgDlg')).toContainText('1 adjunto(s) nuevo(s)', { timeout: 20_000 });
   await B.locator('#msgDlg').getByRole('button').first().click();
   await showPatientRecord(B, 'Paciente Respaldo Adjuntos');
   await B.locator('#patAttentions .pmain').first().click();

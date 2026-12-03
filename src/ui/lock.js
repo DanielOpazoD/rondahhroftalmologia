@@ -7,9 +7,10 @@
  * - Si se olvida el PIN: el código de recuperación entregado al configurarlo
  *   o, con la sincronización activa, la contraseña del equipo. Desbloquear
  *   así quita el PIN (hay que configurar uno nuevo).
- * - Es una protección de pantalla: no cifra los datos guardados (ver core/pin.js).
- * - Con cuentas de usuario (ADR 0014) el bloqueo es de la SESIÓN: pide la
- *   clave de la persona (verificada en el PC) y no usa el PIN del equipo.
+ * - Es una protección de pantalla en equipos sin cuentas (ver core/pin.js).
+ * - Con cuentas de usuario (ADR 0014 y ADR 0016), el bloqueo por inactividad o
+ *   manual cierra la sesión y recarga la app: libera la llave del PC y borra
+ *   los datos de la memoria y del DOM (no solo los oculta con CSS).
  */
 import { createLockConfig, verifyPin, verifyRecovery, isLockConfig, lockoutMs, pinProblem, PIN_MINUTES } from '../core/pin.js';
 import { $, toast, nextFrame } from './dom.js';
@@ -67,15 +68,21 @@ export function createLock(ctx) {
   const cfg = () => (accountMode() ? { minutes: store.loadSessionLockMinutes() } : st.config);
 
   // ----------------------------------------------------------- bloquear
-  /** @param {{broadcast?: boolean}} [o] broadcast: avisar a las otras pestañas (lo hace quien bloquea). */
-  function lock({ broadcast = true } = {}) {
+  /** @param {{broadcast?: boolean, reason?: 'bloqueo' | 'inactividad'}} [o] broadcast: avisar a las otras pestañas (lo hace quien bloquea). */
+  function lock({ broadcast = true, reason = 'bloqueo' } = {}) {
     if (!cfg() || ctx.practice || st.locked) return;
     st.locked = true;
-    showLockMode(ctx.accounts?.user);
-    session()?.event('sesion.bloqueo');
-    // Oculta TODO lo demás, también al imprimir (Ctrl+P) y aunque el diálogo se cierre un instante.
+    // Oculta TODO lo demás de inmediato (también al imprimir y mientras recarga).
     root.classList.add('locked');
     if (broadcast) ctx.persist(() => store.saveLockSignal(Date.now()));
+    const accounts = session();
+    if (accounts) {
+      // Cierre real: vacía memoria, DOM y llave del PC (pcVault vuelve a locked).
+      accounts.event('sesion.bloqueo');
+      void accounts.logout(reason);
+      return;
+    }
+    showLockMode(null);
     $('#lockPin').value = '';
     $('#lockErr').textContent = '';
     $('#lockRecover').hidden = true;
@@ -230,7 +237,7 @@ export function createLock(ctx) {
     const c = cfg();
     if (!c || st.locked) return;
     const last = Math.max(st.last, store.loadLockActivity());
-    if (Date.now() - last >= c.minutes * 60_000) lock();
+    if (Date.now() - last >= c.minutes * 60_000) lock({ reason: 'inactividad' });
   };
   setInterval(idleCheck, TICK_MS);
   for (const ev of ['visibilitychange', 'focus', 'pageshow']) window.addEventListener(ev, idleCheck);

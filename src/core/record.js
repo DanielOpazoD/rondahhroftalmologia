@@ -21,6 +21,8 @@ import { validarClinico } from '../specialties/activa/validacion.js';
 import { migrate } from './migrations.js';
 import { refreshNames, nameParts, personName } from './names.js';
 import { todayIso, isIsoDate, isValidRut, rutKey, normalizeText, parseNumber, ageAt, compareCode } from './format.js';
+import { isVoidedRecord } from './fields.js';
+export { isVoidedRecord };
 
 /**
  * Atención recién creada en el formulario. Es una Atencion (normalizeRecord
@@ -118,6 +120,42 @@ export function isValidId(id) {
  * @returns {r is import('../domain').AtencionGuardada}
  */
 export const isSavedRecord = (r) => isValidId(r.id);
+
+/**
+ * Filtra solo las atenciones vigentes (excluye las anuladas lógicamente).
+ * @template {{f?: Record<string, string | undefined>}} T
+ * @param {T[]} records
+ * @returns {T[]}
+ */
+export const activeRecords = (records) => records.filter((r) => !isVoidedRecord(r));
+
+/**
+ * Marca una atención clínica como anulada lógicamente (inmutable, sincronizable campo a campo).
+ * @param {import('../domain').Atencion} rec
+ * @param {{motivo: string, autor?: string, autorId?: string, at?: number}} o
+ * @returns {import('../domain').Atencion}
+ */
+export function voidRecord(rec, { motivo, autor, autorId, at = Date.now() }) {
+  const reason = String(motivo || '').trim();
+  if (reason.length < 4) throw new Error('Indica el motivo de la anulación (al menos 4 caracteres).');
+  const r = normalizeRecord(rec);
+  const stamp = Math.max(at, (r.updated || 0) + 1);
+  r.ft = { ...(r.ft || {}) };
+  r.f.anulada_en = new Date(at).toISOString();
+  r.f.anulada_motivo = reason;
+  r.ft['f.anulada_en'] = stamp;
+  r.ft['f.anulada_motivo'] = stamp;
+  if (autor) {
+    r.f.anulada_por = String(autor);
+    r.ft['f.anulada_por'] = stamp;
+  }
+  if (autorId) {
+    r.f.anulada_por_id = String(autorId);
+    r.ft['f.anulada_por_id'] = stamp;
+  }
+  r.updated = stamp;
+  return normalizeRecord(r);
+}
 
 /** Claves aceptadas en f / checks / proc (evita `__proto__` y similares en datos externos). */
 const SAFE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -234,6 +272,7 @@ export function findDuplicate(rec, records) {
   return records.find(
     (r) =>
       r.id !== rec.id &&
+      !isVoidedRecord(r) &&
       r.f?.fecha_atencion === rec.f?.fecha_atencion &&
       (patientIdentityKey(r) === patientIdentityKey(rec) || patientKey(r).key === key),
   );

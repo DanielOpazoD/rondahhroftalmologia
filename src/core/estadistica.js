@@ -4,6 +4,7 @@
  * arma sus agregados con estas piezas (p. ej. specialties/orl/estadistica.js).
  */
 import { parseNumber } from './format.js';
+import { isVoidedRecord } from './record.js';
 
 /**
  * @typedef {{operativo?: string, desde?: string, hasta?: string}} RecordFilter
@@ -17,7 +18,7 @@ import { parseNumber } from './format.js';
  */
 
 /**
- * Aplica un filtro por operativo y rango de fechas.
+ * Aplica un filtro por operativo y rango de fechas (excluye atenciones anuladas).
  * @template {ConCampos} R
  * @param {R[]} records
  * @param {RecordFilter} [filter]
@@ -26,6 +27,7 @@ import { parseNumber } from './format.js';
 export function filterRecords(records, filter = {}) {
   const { operativo, desde, hasta } = filter;
   return records.filter((r) => {
+    if (isVoidedRecord(r)) return false;
     const fecha = r.f?.fecha_atencion || '';
     return (!operativo || r.f?.operativo === operativo) && (!desde || fecha >= desde) && (!hasta || fecha <= hasta);
   });
@@ -43,11 +45,18 @@ export function describeFilter(filter = {}, fmt = (x) => x) {
 }
 
 /**
- * Operativos distintos presentes en los registros, ordenados.
+ * Operativos distintos presentes en los registros vigentes, ordenados.
  * @param {ConCampos[]} records
  */
 export function operativosOf(records) {
-  return [...new Set(records.map((r) => (r.f?.operativo || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  return [
+    ...new Set(
+      records
+        .filter((r) => !isVoidedRecord(r))
+        .map((r) => (r.f?.operativo || '').trim())
+        .filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'es'));
 }
 
 /**

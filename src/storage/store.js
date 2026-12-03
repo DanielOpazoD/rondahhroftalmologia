@@ -86,8 +86,9 @@ export function clearLegacyData(storage) {
  * (ajustes, catálogos, borrador, sincronización) en localStorage.
  * @param {KeyValueStorage} storage normalmente window.localStorage
  * @param {Repo} repo
+ * @param {{flushStorage?: () => Promise<void>}} [o] espera a escrituras asíncronas de localStorage cifrado
  */
-export function createStore(storage, repo) {
+export function createStore(storage, repo, { flushStorage = () => Promise.resolve() } = {}) {
   /**
    * Valor JSON guardado bajo `key`, o `fallback` si no está o no se puede leer.
    * Sin validar: cada lector lo valida o declara qué espera (lo escribió su `save…`).
@@ -176,7 +177,10 @@ export function createStore(storage, repo) {
     upsertPatient: (p) => repo.upsertPatient(p),
     /** @type {Repo['savePatients']} */
     savePatients: (list) => repo.savePatients(list),
-    flush: () => repo.flush(),
+    flush: async () => {
+      await repo.flush();
+      await flushStorage();
+    },
 
     /** Identificador estable de este equipo (para la bitácora). */
     loadDeviceId() {
@@ -347,7 +351,7 @@ export function createStore(storage, repo) {
       return Array.isArray(l) ? l : [];
     },
     /** @param {EventoPendiente[]} l */
-    saveAccountEvents: (l) => write(K.accountEvents, l.slice(-500)),
+    saveAccountEvents: (l) => write(K.accountEvents, l.slice(-5000)),
     loadSessionLockMinutes() {
       const m = Number(read(K.sessionLock, 15));
       return [5, 10, 15, 30, 60].includes(m) ? m : 15;

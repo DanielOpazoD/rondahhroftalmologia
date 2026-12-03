@@ -8,6 +8,7 @@
 import { APP } from '../config/catalogs.js';
 import { fmtDateTime } from '../core/format.js';
 import { onlyDoctors, rolLabel } from '../core/catalog.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
 import { $ } from './dom.js';
 import { fetchPublishedVersion } from './version.js';
 import { html, setHtml } from './html.js';
@@ -215,6 +216,9 @@ function checkOperativo(ctx) {
   return { state: 'warn', title: 'Operativo', text: 'No hay operativo creado para esta ronda.', action: 'ops', actionLabel: 'Crear' };
 }
 
+/** Acción «Descargar respaldo» solo si el perfil tiene permiso de ajustes. @param {Ctx} ctx @param {string} actionLabel */
+const backupAction = (ctx, actionLabel) => (can(ctx.accounts?.user, PERMISSIONS.AJUSTES) ? { action: 'backup', actionLabel } : {});
+
 /** Respaldo reciente: solo importa sin sincronización (es la única copia). @param {Ctx} ctx @returns {CheckItem[]} */
 function checkBackup(ctx) {
   if (ctx.practice || ctx.sync?.state.configured) return [];
@@ -223,7 +227,7 @@ function checkBackup(ctx) {
   const text = last
     ? `El último fue el ${fmtDateTime(new Date(last))}. Sin sincronización, el respaldo es la única copia.`
     : 'Nunca se ha descargado un respaldo en este PC. Sin sincronización, es la única copia.';
-  return [{ state: 'warn', title: 'Respaldo', text, action: 'backup', actionLabel: 'Descargar' }];
+  return [{ state: 'warn', title: 'Respaldo', text, ...backupAction(ctx, 'Descargar') }];
 }
 
 /** Bloqueo por inactividad: el de la sesión (con cuentas) o el PIN. @param {Ctx} ctx @returns {CheckItem[]} */
@@ -234,7 +238,7 @@ function checkLock(ctx) {
       {
         state: 'ok',
         title: 'Bloqueo de la sesión',
-        text: `Tras ${ctx.store.loadSessionLockMinutes()} min sin uso se bloquea y pide tu clave.`,
+        text: `Tras ${ctx.store.loadSessionLockMinutes()} min sin uso cierra la sesión, limpia la pantalla y pide volver a ingresar.`,
       },
     ];
   }
@@ -287,8 +291,7 @@ async function checkStorage(ctx) {
       state: 'bad',
       title,
       text: `${pending} ${pending === 1 ? 'cambio no se pudo' : 'cambios no se pudieron'} guardar en este equipo. Libera espacio o descarga un respaldo; se reintenta solo.`,
-      action: 'backup',
-      actionLabel: 'Descargar respaldo',
+      ...backupAction(ctx, 'Descargar respaldo'),
     };
   }
   if (ctx.storageKind !== 'indexeddb') {

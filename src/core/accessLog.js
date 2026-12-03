@@ -21,11 +21,21 @@ export const EVENT_INFO = Object.freeze({
   'sesion.bloqueo': { label: 'Bloqueó la pantalla', group: 'sesiones' },
   'sesion.desbloqueo': { label: 'Desbloqueó la pantalla', group: 'sesiones' },
   'ficha.ver': { label: 'Abrió la ficha', group: 'lecturas' },
+  'paciente.crear': { label: 'Ingresó un paciente', group: 'escrituras' },
+  'paciente.editar': { label: 'Editó datos del paciente', group: 'escrituras' },
+  'paciente.unir': { label: 'Unió fichas duplicadas', group: 'escrituras' },
+  'paciente.eliminar': { label: 'Eliminó una ficha sin atenciones', group: 'escrituras' },
   'atencion.ver': { label: 'Abrió la atención', group: 'lecturas' },
   'atencion.pdf': { label: 'Descargó el PDF', group: 'lecturas' },
   'atencion.nota': { label: 'Copió la nota', group: 'lecturas' },
+  'atencion.anular': { label: 'Anuló la atención', group: 'escrituras' },
+  'atencion.eliminar': { label: 'Eliminó un preingreso', group: 'escrituras' },
+  'formulario.ges': { label: 'Emitió constancia GES', group: 'lecturas' },
+  'formulario.ipd': { label: 'Emitió informe IPD', group: 'lecturas' },
+  'formulario.receta': { label: 'Emitió receta de lentes', group: 'lecturas' },
   'adjunto.ver': { label: 'Abrió un adjunto', group: 'lecturas' },
-  'exportar.excel': { label: 'Exportó la estadística (Excel)', group: 'lecturas' },
+  'exportar.excel': { label: 'Exportó estadística agregada (Excel)', group: 'lecturas' },
+  'exportar.nominal': { label: 'Exportó nómina nominal (confidencial)', group: 'lecturas' },
   'exportar.pdfs': { label: 'Descargó los PDF del operativo', group: 'lecturas' },
   'exportar.seudonimizado': { label: 'Exportó datos seudonimizados', group: 'lecturas' },
   'exportar.correspondencia': { label: 'Descargó la tabla de correspondencia (identifica pacientes)', group: 'lecturas' },
@@ -39,6 +49,7 @@ export const EVENT_INFO = Object.freeze({
   'cuentas.activar': { label: 'Activó las cuentas de usuario', group: 'administracion' },
   'usuario.recuperar': { label: 'Recuperó una cuenta de administrador (con la contraseña del equipo)', group: 'administracion' },
   'auditoria.ver': { label: 'Consultó el registro de accesos', group: 'administracion' },
+  'auditoria.exportar': { label: 'Descargó el registro de accesos (Excel)', group: 'administracion' },
 });
 
 export const GROUPS = Object.freeze([
@@ -93,6 +104,7 @@ export function sessionRows(sesiones, { userName, uid = '', now = Date.now() }) 
   const MOTIVOS = /** @type {Record<string, string>} */ ({
     salir: 'cerró sesión',
     inactividad: 'por inactividad',
+    bloqueo: 'bloqueó la pantalla',
     cierre: 'cerró la app',
     cuenta_desactivada: 'cuenta desactivada',
     clave_restablecida: 'clave restablecida',

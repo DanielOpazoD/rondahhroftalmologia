@@ -91,7 +91,7 @@ export interface AccountsService {
   /** Al abrir la app: recupera la sesión de la pestaña o muestra el ingreso. */
   start(): void;
   show(message?: string): void;
-  logout(motivo?: 'salir' | 'inactividad' | 'cierre'): Promise<void>;
+  logout(motivo?: 'salir' | 'inactividad' | 'cierre' | 'bloqueo'): Promise<void>;
   render(): void;
   /** Anota un evento en el registro de accesos (lectura de fichas, descargas…). */
   event(ev: string, obj?: string, extra?: { n?: number }): void;

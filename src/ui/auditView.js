@@ -22,6 +22,10 @@ const MAX_ROWS = 500;
 
 /** ¿Es un evento sobre cuentas de usuario? @param {string} ev */
 const isAccountEvent = (ev) => ev.startsWith('usuario.') || ev === 'cuentas.activar';
+/** ¿Es un evento sobre una atención o formulario clínico? @param {string} ev */
+const isAttentionEvent = (ev) => ev.startsWith('atencion.') || ev.startsWith('formulario.');
+/** ¿Es un evento sobre una ficha de paciente? @param {string} ev */
+const isPatientEvent = (ev) => ev === 'ficha.ver' || ev.startsWith('paciente.');
 
 /** «1 atención», «3 atenciones». @param {number} n */
 const attentionCount = (n) => `${n} ${n === 1 ? 'atención' : 'atenciones'}`;
@@ -83,8 +87,8 @@ export function initAuditView(ctx) {
   /** Qué se tocó, en palabras (con los datos de este PC). @param {EventoAuditoria} e */
   function objectLabel(e) {
     const id = e.obj || '';
-    if (e.ev.startsWith('atencion.')) return recordLabel(id);
-    if (e.ev === 'ficha.ver') return fileLabel(id);
+    if (isAttentionEvent(e.ev)) return recordLabel(id);
+    if (isPatientEvent(e.ev)) return fileLabel(id);
     if (e.ev === 'adjunto.ver') return attachmentLabel(id);
     if (isAccountEvent(e.ev)) return accountLabel(e);
     if (e.ev === 'sync.escribir') return syncLabel(e.esp);
@@ -192,6 +196,7 @@ export function initAuditView(ctx) {
       { title: 'Registro de accesos', creator: 'Hospital Hanga Roa' },
     );
     download(bytes, `registro_accesos_${$('#audDesde').value}_a_${$('#audHasta').value}.xlsx`, XLSX_MIME);
+    ctx.accounts?.event('auditoria.exportar', undefined, { n: ev.length });
     toast('Registro descargado');
   }
 

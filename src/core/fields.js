@@ -24,6 +24,15 @@ const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 /** @type {(k: unknown) => k is string} */
 export const isSafeKey = (k) => typeof k === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(k) && !FORBIDDEN.has(k);
 
+/** Claves de sistema que marcan la anulación lógica de una atención clínica (Ley 20.584 / DS 41). */
+export const VOIDED_FIELDS = Object.freeze(['anulada_en', 'anulada_motivo', 'anulada_por', 'anulada_por_id']);
+
+/**
+ * ¿La atención fue anulada lógicamente? Se conserva para trazabilidad, fuera de estadísticas y reportes.
+ * @param {{f?: Record<string, string | undefined>} | null | undefined} r
+ */
+export const isVoidedRecord = (r) => Boolean(r?.f?.anulada_en);
+
 /** ¿Tiene valor? (ni vacío, ni null, ni undefined) @param {unknown} v */
 const present = (v) => v !== undefined && v !== null && v !== '';
 

@@ -2,7 +2,7 @@
  * Acciones sobre pacientes: preingreso, nueva atención para un paciente,
  * completar datos desde su ficha y mantener las fichas al día.
  */
-import { blankRecord, applyBirthDate } from '../../core/record.js';
+import { blankRecord, applyBirthDate, isVoidedRecord } from '../../core/record.js';
 import {
   patientFields,
   missingPatients,
@@ -76,6 +76,7 @@ export function patientActions(ctx, store) {
       }
     });
     if (!done) return;
+    ctx.accounts?.event('paciente.editar', p.id);
     // La atención abierta de este paciente muestra los datos corregidos.
     const open = r.records.find((x) => x.after.id === ctx.rec.id);
     if (open && !ctx.dirty) ctx.loadIntoForm(open.after);
@@ -119,6 +120,7 @@ export function patientActions(ctx, store) {
     const existed = Boolean(existing && !isDeletedPatient(existing));
     const next = buildPatient({ fields: intake.f, current: existing, pacienteId: intake.pacienteId, now: clock.tick() });
     if (!ctx.persist(() => store.upsertPatient(next))) return { ok: false };
+    ctx.accounts?.event(existed ? 'paciente.editar' : 'paciente.crear', intake.pacienteId);
     ctx.emit(TOPICS.DATOS);
     ctx.sync?.schedule();
     const label = next.f?.paciente_nombre || next.f?.paciente_rut || 'Paciente';
@@ -154,14 +156,18 @@ export function patientActions(ctx, store) {
       if (!intake) return { ok: false };
       const { f, pacienteId } = intake;
       /** @type {AtencionGuardada | undefined} */
-      const existing = ctx.records.find((/** @type {AtencionGuardada} */ r) => r.pacienteId === pacienteId && r.f.fecha_atencion === fecha);
+      const existing = ctx.records.find(
+        (/** @type {AtencionGuardada} */ r) => !isVoidedRecord(r) && r.pacienteId === pacienteId && r.f.fecha_atencion === fecha,
+      );
       if (existing) {
         toast(`${existing.f.paciente_nombre || existing.f.paciente_rut} ya está en la lista de ese día`, 3500);
         return { ok: true, id: existing.id, pacienteId, existed: true };
       }
       await ctx.ensureUser();
       const now = clock.tick();
-      const saved = buildAdmission({ fields: f, fecha, operativo, master: store.getPatient(pacienteId), pacienteId, now });
+      const master = store.getPatient(pacienteId);
+      const existed = Boolean(master && !isDeletedPatient(master));
+      const saved = buildAdmission({ fields: f, fecha, operativo, master, pacienteId, now });
       const ok = ctx.persist(() => {
         ctx.records = store.upsertRecord(saved);
         ctx.syncPatientFromRecord(saved);
@@ -174,6 +180,7 @@ export function patientActions(ctx, store) {
         if (entry) store.addAuditEntry(saved.id, entry);
       });
       if (!ok) return { ok: false };
+      ctx.accounts?.event(existed ? 'paciente.editar' : 'paciente.crear', pacienteId);
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
       toast(`${saved.f.paciente_nombre || saved.f.paciente_rut} agregado a la lista`);
@@ -316,6 +323,7 @@ export function patientActions(ctx, store) {
         }
       });
       if (!done) return false;
+      ctx.accounts?.event('paciente.unir', keepId);
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();
       toast('Fichas unidas');
@@ -344,6 +352,7 @@ export function patientActions(ctx, store) {
       await ctx.ensureUser();
       if (!ctx.persist(() => store.savePatients([deletePatient(p, clock.tick())]))) return false;
       await store.flush();
+      ctx.accounts?.event('paciente.eliminar', id);
       if (ctx.openPatientId === id) ctx.openPatientId = null;
       ctx.emit(TOPICS.DATOS);
       ctx.sync?.schedule();

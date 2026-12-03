@@ -4,6 +4,7 @@
  */
 import { todayIso, fileSafe } from '../core/format.js';
 import {
+  statsAggregateWorkbook,
   statsWorkbook,
   anonymizeRecords,
   anonymizedJson,
@@ -11,6 +12,7 @@ import {
   buildAttentionPdf,
   pdfFileName,
 } from '../specialties/activa/index.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
 import { ANON_DEFAULTS, ANON_OPTIONS, correspondenciaSheets, findLeaks, secretFingerprint } from '../core/pseudonym.js';
 import { buildXlsx, XLSX_MIME } from '../lib/xlsx.js';
 import { createZip } from '../lib/zip.js';
@@ -51,17 +53,21 @@ export function initExportView(ctx) {
   $('#repDownload').addEventListener('click', async (/** @type {MouseEvent} */ e) => {
     const button = /** @type {HTMLButtonElement} */ (e.currentTarget);
     const n = ctx.filtered().length;
-    const choice = await openMenu(
-      button,
-      [
-        { value: 'xlsx', label: 'Estadística (Excel)', hint: 'Resumen, atenciones, prestaciones, por día, edad y sexo' },
-        { value: 'pdfs', label: 'PDF de cada atención', hint: `${n} ${n === 1 ? 'hoja' : 'hojas'} en un ZIP`, disabled: !n },
-        { value: 'anXlsx', label: 'Datos seudonimizados (Excel)', hint: 'Sin nombre, RUT ni teléfono' },
-        { value: 'anJson', label: 'Datos seudonimizados (JSON)' },
-      ],
-      { label: 'Descargar' },
-    );
+    const isAdmin = can(ctx.accounts?.user, PERMISSIONS.AJUSTES);
+    const items = [
+      { value: 'xlsx', label: 'Estadística agregada (Excel)', hint: 'Solo indicadores anónimos (sin nombres ni RUT)' },
+      ...(isAdmin
+        ? [
+            { value: 'nominal', label: 'Nómina nominal (Excel confidencial)', hint: 'Incluye nombres, RUT y detalle clínico' },
+            { value: 'pdfs', label: 'PDF de cada atención', hint: `${n} ${n === 1 ? 'hoja' : 'hojas'} en un ZIP`, disabled: !n },
+          ]
+        : []),
+      { value: 'anXlsx', label: 'Datos seudonimizados (Excel)', hint: 'Sin nombre, RUT ni teléfono' },
+      { value: 'anJson', label: 'Datos seudonimizados (JSON)' },
+    ];
+    const choice = await openMenu(button, items, { label: 'Descargar' });
     if (choice === 'xlsx') exportStatsXlsx(ctx, button);
+    if (choice === 'nominal') void exportNominalXlsx(ctx, button);
     if (choice === 'pdfs') void exportPdfZip(ctx, button);
     if (choice === 'anXlsx') exportAnon(ctx, 'xlsx', button);
     if (choice === 'anJson') exportAnon(ctx, 'json', button);
@@ -95,7 +101,7 @@ function requireData(ctx) {
 }
 
 /**
- * Excel de estadística (también lo usa la pestaña Estadística).
+ * Excel de estadística agregada (sin datos nominales de pacientes).
  * @param {AppContext} ctx
  * @param {HTMLButtonElement} button
  */
@@ -103,13 +109,44 @@ function exportStatsXlsx(ctx, button) {
   const list = requireData(ctx);
   if (!list) return;
   return withBusy(button, async () => {
-    const bytes = buildXlsx(statsWorkbook(list, ctx.procs, ctx.filter), {
-      title: 'Estadística oftalmología',
+    const bytes = buildXlsx(statsAggregateWorkbook(list, ctx.procs, ctx.filter), {
+      title: 'Estadística agregada oftalmología',
       creator: 'Hospital Hanga Roa',
     });
     download(bytes, `estadistica_oftalmo_${suffix(ctx)}.xlsx`, XLSX_MIME);
     ctx.accounts?.event('exportar.excel', undefined, { n: list.length });
-    toast('Excel descargado');
+    toast('Excel agregado descargado');
+  });
+}
+
+/**
+ * Nómina nominal confidencial (solo administradores, con confirmación explícita).
+ * @param {AppContext} ctx
+ * @param {HTMLButtonElement} button
+ */
+async function exportNominalXlsx(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar la nómina nominal.');
+    return;
+  }
+  const list = requireData(ctx);
+  if (!list) return;
+  const ok = await uiConfirm({
+    title: 'Nómina nominal (confidencial)',
+    message:
+      'Incluye nombres, RUT, teléfonos y detalle clínico de todos los pacientes del filtro. Úsala solo para conciliación institucional o respaldo autorizado y guárdala en un lugar seguro.',
+    tone: 'warn',
+    okLabel: 'Descargar nómina',
+  });
+  if (!ok) return;
+  return withBusy(button, async () => {
+    const bytes = buildXlsx(statsWorkbook(list, ctx.procs, ctx.filter), {
+      title: 'CONFIDENCIAL - Nómina oftalmología',
+      creator: 'Hospital Hanga Roa',
+    });
+    download(bytes, `CONFIDENCIAL_nomina_oftalmo_${suffix(ctx)}.xlsx`, XLSX_MIME);
+    ctx.accounts?.event('exportar.nominal', undefined, { n: list.length });
+    toast('Nómina nominal descargada');
   });
 }
 
@@ -118,6 +155,10 @@ function exportStatsXlsx(ctx, button) {
  * @param {HTMLButtonElement} button
  */
 async function exportPdfZip(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar PDF masivos.');
+    return;
+  }
   const list = requireData(ctx);
   if (!list) return;
   const prog = $('#expPdfProg');
@@ -227,6 +268,10 @@ function exportAnon(ctx, format, button) {
  * @param {HTMLButtonElement} button
  */
 async function exportKeyTable(ctx, button) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar la tabla de correspondencia.');
+    return;
+  }
   const list = requireData(ctx);
   if (!list) return;
   if (

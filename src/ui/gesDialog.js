@@ -23,6 +23,7 @@ export function downloadGes(ctx, rec, anchor) {
     initial,
     anchor,
     id: rec.id,
+    auditEvent: 'formulario.ges',
     remember: (values, previous) => ctx.rememberForm(rec, 'ges', previous, values),
     validate: validateGes,
     build: (values) => buildGesPdf(base64ToBytes(templateB64), values),

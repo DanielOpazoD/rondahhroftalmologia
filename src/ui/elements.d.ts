@@ -332,5 +332,6 @@ export interface ElementosPorId {
   '#usersList': HTMLElement;
   '#usersReload': HTMLButtonElement;
   '#usersSearch': HTMLInputElement;
+  '#voidBanner': HTMLElement;
   '#wipe': HTMLButtonElement;
 }

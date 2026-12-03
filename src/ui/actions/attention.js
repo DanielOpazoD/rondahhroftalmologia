@@ -2,7 +2,7 @@
  * Acciones sobre la atención en edición: guardar, abrir, nueva, combinar con
  * otra del mismo paciente, recibir cambios de otro equipo y eliminar.
  */
-import { blankRecord, normalizeRecord, validateRecord, findDuplicate } from '../../core/record.js';
+import { blankRecord, normalizeRecord, validateRecord, findDuplicate, isVoidedRecord, voidRecord } from '../../core/record.js';
 import { fmtDate } from '../../core/format.js';
 import { nameParts, NAME_PARTS } from '../../core/names.js';
 import { mergeRecords } from '../../core/merge.js';
@@ -21,6 +21,7 @@ import {
   showRemoteNotice,
 } from '../attentionView.js';
 import { uiConfirm, uiChoose } from '../modal.js';
+import { openDialog } from '../dialog.js';
 import { TOPICS } from '../events.js';
 
 /** @typedef {import('../../domain').Atencion} Atencion */
@@ -93,6 +94,9 @@ function refreshAfterSave(ctx, auto, warnings) {
   if (!auto) toastSaved(warnings);
 }
 
+/** ¿Hay una atención activa y editable (no anulada) lista para guardar? @param {import("../context.js").AppContext} ctx */
+const canSaveCurrent = (ctx) => hasActiveAttention(ctx.rec) && !isVoidedRecord(ctx.rec);
+
 /**
  * @param {import("../context.js").AppContext} ctx contexto de la aplicación (ver ui/context.js)
  * @param {ReturnType<import('../../storage/store.js').createStore>} store
@@ -111,7 +115,7 @@ export function attentionActions(ctx, store) {
    * @param {{auto?: boolean}} [o]
    */
   async function saveNow({ auto = false } = {}) {
-    if (!hasActiveAttention(ctx.rec)) return false;
+    if (!canSaveCurrent(ctx)) return false;
     const v = validateRecord(ctx.rec);
     if (v.errors.length) {
       if (auto) return false;
@@ -150,6 +154,94 @@ export function attentionActions(ctx, store) {
     return true;
   }
 
+  /**
+   * Elimina físicamente un preingreso sin datos clínicos (aún no es acto clínico).
+   * @param {AtencionGuardada} r
+   */
+  async function deleteUnattended(r) {
+    const ok = await uiConfirm({
+      title: 'Eliminar atención',
+      message: `Se eliminará la atención de ${r.f.paciente_nombre || r.f.paciente_rut} (${fmtDate(r.f.fecha_atencion)})${ctx.sync?.enabled ? ' en todos los equipos' : ''}. No se puede deshacer.`,
+      tone: 'danger',
+      okLabel: 'Eliminar',
+    });
+    if (!ok) return;
+    await ctx.ensureUser();
+    const done = ctx.persist(() => {
+      ctx.records = store.deleteRecord(r.id);
+      const at = clock.tick();
+      const entry = makeAuditEntry({ tipo: 'eliminada', at, ...ctx.author() });
+      if (entry) store.addAuditEntry(r.id, entry);
+      store.addTombstone(r.id, Math.max(clock.tick(), (r.updated || 0) + 1));
+    });
+    if (!done) return;
+    ctx.accounts?.event('atencion.eliminar', r.id);
+    ctx.removeAttachmentsOf(store.loadAttachments(r.id));
+    ctx.sync?.schedule();
+    if (ctx.rec.id === r.id) {
+      ctx.rec = blankRecord(store.loadMedico());
+      ctx.snap = structuredClone(ctx.rec);
+      ctx.dirty = false;
+      ctx.persist(() => store.saveDraft(ctx.rec));
+      syncAttentionView(ctx);
+    }
+    ctx.emit(TOPICS.DATOS);
+    toast('Atención eliminada');
+  }
+
+  /**
+   * Persiste la anulación lógica de una atención clínica (se conserva para auditoría).
+   * @param {AtencionGuardada} r
+   * @param {string} motivo
+   */
+  async function commitVoid(r, motivo) {
+    await ctx.ensureUser();
+    const at = clock.tick();
+    const author = ctx.author();
+    const voided = /** @type {AtencionGuardada} */ (
+      voidRecord(r, { motivo, autor: author.autor || author.equipo, autorId: author.autorId || author.equipoId, at })
+    );
+    const done = ctx.persist(() => {
+      ctx.records = store.upsertRecord(voided);
+      const entry = makeAuditEntry({ tipo: 'anulada', before: r, after: voided, at, ...author });
+      if (entry) store.addAuditEntry(r.id, entry);
+    });
+    if (!done) return;
+    ctx.accounts?.event('atencion.anular', r.id);
+    ctx.sync?.schedule();
+    if (ctx.rec.id === r.id) {
+      ctx.persist(() => store.saveDraft(voided));
+      ctx.loadIntoForm(voided);
+    }
+    ctx.emit(TOPICS.DATOS);
+    toast('Atención anulada');
+  }
+
+  /**
+   * Pide motivo obligatorio para anular lógicamente una atención con datos clínicos.
+   * @param {AtencionGuardada} r
+   */
+  function voidAttended(r) {
+    openDialog({
+      title: 'Anular atención',
+      okLabel: 'Anular atención',
+      fields: [
+        {
+          id: 'motivo',
+          label: `Motivo de anulación de ${r.f.paciente_nombre || r.f.paciente_rut} (${fmtDate(r.f.fecha_atencion)})`,
+          placeholder: 'Ej. paciente equivocado, duplicada, error de registro',
+        },
+      ],
+      onSave: (v) => {
+        if ((v.motivo || '').trim().length < 4) return 'Indica el motivo de la anulación (al menos 4 caracteres).';
+        setTimeout(() => {
+          void commitVoid(r, v.motivo);
+        }, 0);
+        return null;
+      },
+    });
+  }
+
   return {
     /**
      * Guarda la atención en edición (ver saveNow). Los guardados van de a uno:
@@ -176,7 +268,7 @@ export function attentionActions(ctx, store) {
       ctx.accounts?.event('atencion.ver', id);
       // Paciente preingresado sin médico: se propone el médico habitual de este equipo.
       const remembered = store.loadMedico();
-      if (!isAttended(ctx.rec) && !ctx.rec.f.medico_nombre && remembered.n) {
+      if (!isVoidedRecord(ctx.rec) && !isAttended(ctx.rec) && !ctx.rec.f.medico_nombre && remembered.n) {
         ctx.rec.f.medico_nombre = remembered.n;
         ctx.rec.f.medico_rut = remembered.r || '';
         for (const k of NAME_PARTS) delete ctx.rec.f['medico_' + k];
@@ -196,7 +288,7 @@ export function attentionActions(ctx, store) {
     joinExisting(id, { silent = false } = {}) {
       /** @type {Atencion | undefined} */
       const existing = ctx.records.find((/** @type {Atencion} */ r) => r.id === id);
-      if (!existing) return;
+      if (!existing || isVoidedRecord(existing)) return;
       ctx.rec = normalizeRecord(mergeRecords(existing, { ...ctx.rec, id: existing.id, created: existing.created }));
       ctx.snap = structuredClone(ctx.rec);
       ctx.dirty = true;
@@ -215,8 +307,10 @@ export function attentionActions(ctx, store) {
      */
     absorbRemote(fresh) {
       const before = ctx.rec;
-      if (!ctx.dirty) ctx.loadIntoForm(fresh);
-      else {
+      if (!ctx.dirty || isVoidedRecord(fresh)) {
+        if (isVoidedRecord(fresh)) ctx.persist(() => store.saveDraft(fresh));
+        ctx.loadIntoForm(fresh);
+      } else {
         ctx.rec = normalizeRecord(mergeRecords(fresh, ctx.rec));
         ctx.snap = structuredClone(ctx.rec);
         ctx.persist(() => store.saveDraft(ctx.rec));
@@ -248,39 +342,14 @@ export function attentionActions(ctx, store) {
 
     /** @param {string} id */
     async deleteRecord(id) {
-      /** @type {Atencion | undefined} */
-      const r = ctx.records.find((/** @type {Atencion} */ x) => x.id === id);
-      if (!r) return;
-      const ok = await uiConfirm({
-        title: 'Eliminar atención',
-        message: `Se eliminará la atención de ${r.f.paciente_nombre || r.f.paciente_rut} (${fmtDate(r.f.fecha_atencion)})${ctx.sync?.enabled ? ' en todos los equipos' : ''}. No se puede deshacer.`,
-        tone: 'danger',
-        okLabel: 'Eliminar',
-      });
-      if (!ok) return;
-      await ctx.ensureUser();
-      const done = ctx.persist(() => {
-        ctx.records = store.deleteRecord(id);
-        const at = clock.tick();
-        // (null solo en una edición sin cambios: aquí no ocurre, pero se revisa como en las demás.)
-        const entry = makeAuditEntry({ tipo: 'eliminada', at, ...ctx.author() });
-        if (entry) store.addAuditEntry(id, entry);
-        // La "lápida" permite propagar la eliminación a los otros equipos.
-        store.addTombstone(id, Math.max(clock.tick(), (r.updated || 0) + 1));
-      });
-      if (!done) return;
-      // Sus adjuntos se eliminan con ella (en todos los equipos).
-      ctx.removeAttachmentsOf(store.loadAttachments(id));
-      ctx.sync?.schedule();
-      if (ctx.rec.id === id) {
-        ctx.rec = blankRecord(store.loadMedico());
-        ctx.snap = structuredClone(ctx.rec);
-        ctx.dirty = false;
-        ctx.persist(() => store.saveDraft(ctx.rec));
-        syncAttentionView(ctx);
+      /** @type {AtencionGuardada | undefined} */
+      const r = /** @type {AtencionGuardada | undefined} */ (ctx.records.find((/** @type {Atencion} */ x) => x.id === id));
+      if (!r || isVoidedRecord(r)) return;
+      if (isAttended(r)) {
+        voidAttended(r);
+        return;
       }
-      ctx.emit(TOPICS.DATOS);
-      toast('Atención eliminada');
+      await deleteUnattended(r);
     },
   };
 }

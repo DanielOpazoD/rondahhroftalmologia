@@ -2,7 +2,7 @@
 
 > Generado por `npm run deps -- --write` (scripts/deps.mjs). La prueba `tests/deps.test.js` falla si aparece un ciclo, una dependencia entre capas no permitida o un paquete externo sin documentar.
 
-Estado: **0 ciclos**, **0 dependencias no permitidas**, 138 módulos.
+Estado: **0 ciclos**, **0 dependencias no permitidas**, 139 módulos.
 
 ## Capas y qué puede usar cada una
 
@@ -28,8 +28,8 @@ Cada flecha es una capa que usa a otra (el número: cuántos `import` hay).
 flowchart TD
   app -->|6| core
   config -->|1| specialties
-  core -->|6| config
-  core -->|7| lib
+  core -->|7| config
+  core -->|8| lib
   core -->|5| specialties
   main -->|1| config
   main -->|2| core
@@ -37,7 +37,7 @@ flowchart TD
   main -->|5| storage
   main -->|27| ui
   specialties -->|10| config
-  specialties -->|22| core
+  specialties -->|24| core
   specialties -->|4| lib
   storage -->|1| config
   storage -->|9| core
@@ -48,8 +48,8 @@ flowchart TD
   sync -->|11| lib
   ui -->|3| app
   ui -->|16| config
-  ui -->|97| core
-  ui -->|4| lib
+  ui -->|104| core
+  ui -->|5| lib
   ui -->|14| specialties
   ui -->|1| storage
   ui -->|13| sync
@@ -79,19 +79,19 @@ Para cada módulo: cuántos módulos usa (→) y cuántos lo usan (←).
 
 ### lib/ (6)
 
-`lib/async.js` →0 ←2 · `lib/qr.js` →1 ←1 · `lib/sha256.js` →0 ←15 · `lib/totp.js` →1 ←2 · `lib/xlsx.js` →1 ←7 · `lib/zip.js` →0 ←3
+`lib/async.js` →0 ←2 · `lib/qr.js` →1 ←1 · `lib/sha256.js` →0 ←17 · `lib/totp.js` →1 ←2 · `lib/xlsx.js` →1 ←7 · `lib/zip.js` →0 ←3
 
 ### config/ (2)
 
-`config/catalogs.js` →1 ←33 · `config/gesCatalog.js` →0 ←2
+`config/catalogs.js` →1 ←34 · `config/gesCatalog.js` →0 ←2
 
 ### specialties/ (28)
 
-`specialties/activa/config.js` →1 ←9 · `specialties/activa/gesPlantilla.js` →1 ←1 · `specialties/activa/index.js` →1 ←7 · `specialties/activa/ipdPlantilla.js` →1 ←1 · `specialties/activa/plantilla.js` →1 ←1 · `specialties/activa/recetaPlantilla.js` →1 ←2 · `specialties/activa/validacion.js` →1 ←1 · `specialties/contrato.js` →1 ←0 · `specialties/oftalmologia/clinica.js` →1 ←6 · `specialties/oftalmologia/config.js` →0 ←8 · `specialties/oftalmologia/ejemplos.js` →0 ←1 · `specialties/oftalmologia/estadistica.js` →5 ←3 · `specialties/oftalmologia/index.js` →9 ←1 · `specialties/oftalmologia/nota.js` →3 ←1 · `specialties/oftalmologia/pdf.js` →4 ←1 · `specialties/oftalmologia/reportes.js` →6 ←1 · `specialties/oftalmologia/seudonimizacion.js` →8 ←1 · `specialties/oftalmologia/validacion.js` →2 ←2 · `specialties/orl/clinica.js` →1 ←6 · `specialties/orl/config.js` →0 ←7 · `specialties/orl/ejemplos.js` →0 ←1 · `specialties/orl/estadistica.js` →6 ←2 · `specialties/orl/index.js` →9 ←0 · `specialties/orl/nota.js` →3 ←1 · `specialties/orl/pdf.js` →5 ←1 · `specialties/orl/reportes.js` →6 ←1 · `specialties/orl/seudonimizacion.js` →8 ←1 · `specialties/orl/validacion.js` →2 ←1
+`specialties/activa/config.js` →1 ←9 · `specialties/activa/gesPlantilla.js` →1 ←1 · `specialties/activa/index.js` →1 ←7 · `specialties/activa/ipdPlantilla.js` →1 ←1 · `specialties/activa/plantilla.js` →1 ←1 · `specialties/activa/recetaPlantilla.js` →1 ←2 · `specialties/activa/validacion.js` →1 ←1 · `specialties/contrato.js` →1 ←0 · `specialties/oftalmologia/clinica.js` →1 ←6 · `specialties/oftalmologia/config.js` →0 ←8 · `specialties/oftalmologia/ejemplos.js` →0 ←1 · `specialties/oftalmologia/estadistica.js` →5 ←3 · `specialties/oftalmologia/index.js` →9 ←1 · `specialties/oftalmologia/nota.js` →3 ←1 · `specialties/oftalmologia/pdf.js` →5 ←1 · `specialties/oftalmologia/reportes.js` →6 ←1 · `specialties/oftalmologia/seudonimizacion.js` →8 ←1 · `specialties/oftalmologia/validacion.js` →2 ←2 · `specialties/orl/clinica.js` →1 ←6 · `specialties/orl/config.js` →0 ←7 · `specialties/orl/ejemplos.js` →0 ←1 · `specialties/orl/estadistica.js` →6 ←2 · `specialties/orl/index.js` →9 ←0 · `specialties/orl/nota.js` →3 ←1 · `specialties/orl/pdf.js` →6 ←1 · `specialties/orl/reportes.js` →6 ←1 · `specialties/orl/seudonimizacion.js` →8 ←1 · `specialties/orl/validacion.js` →2 ←1
 
-### core/ (29)
+### core/ (30)
 
-`core/accessLog.js` →0 ←1 · `core/accounts.js` →1 ←10 · `core/attachments.js` →3 ←7 · `core/audit.js` →2 ←8 · `core/backup.js` →10 ←1 · `core/catalog.js` →6 ←10 · `core/clinicalForms.js` →1 ←5 · `core/clock.js` →0 ←12 · `core/compat.js` →0 ←3 · `core/demo.js` →4 ←1 · `core/errlog.js` →1 ←1 · `core/estadistica.js` →1 ←3 · `core/fields.js` →1 ←3 · `core/format.js` →0 ←44 · `core/ges.js` →3 ←3 · `core/guards.js` →0 ←8 · `core/ipd.js` →5 ←1 · `core/merge.js` →6 ←7 · `core/migrations.js` →2 ←4 · `core/names.js` →0 ←19 · `core/patient.js` →5 ←13 · `core/pdfAnexos.js` →1 ←1 · `core/pdfTexto.js` →1 ←2 · `core/permissions.js` →0 ←3 · `core/pin.js` →2 ←1 · `core/pseudonym.js` →3 ←5 · `core/receta.js` →4 ←1 · `core/record.js` →6 ←21 · `core/serverBackup.js` →1 ←1
+`core/accessLog.js` →0 ←1 · `core/accounts.js` →1 ←10 · `core/attachments.js` →3 ←7 · `core/audit.js` →2 ←8 · `core/backup.js` →10 ←1 · `core/backupCrypto.js` →3 ←1 · `core/catalog.js` →6 ←10 · `core/clinicalForms.js` →1 ←5 · `core/clock.js` →0 ←12 · `core/compat.js` →0 ←3 · `core/demo.js` →4 ←1 · `core/errlog.js` →1 ←1 · `core/estadistica.js` →2 ←3 · `core/fields.js` →1 ←5 · `core/format.js` →0 ←44 · `core/ges.js` →3 ←3 · `core/guards.js` →0 ←9 · `core/ipd.js` →5 ←1 · `core/merge.js` →6 ←7 · `core/migrations.js` →2 ←4 · `core/names.js` →0 ←19 · `core/patient.js` →6 ←13 · `core/pdfAnexos.js` →1 ←1 · `core/pdfTexto.js` →1 ←2 · `core/permissions.js` →0 ←6 · `core/pin.js` →2 ←1 · `core/pseudonym.js` →3 ←5 · `core/receta.js` →4 ←1 · `core/record.js` →7 ←27 · `core/serverBackup.js` →1 ←1
 
 ### app/ (2)
 
@@ -107,5 +107,5 @@ Para cada módulo: cuántos módulos usa (→) y cuántos lo usan (←).
 
 ### ui/ (46)
 
-`ui/accounts.js` →19 ←1 · `ui/actions/attachments.js` →7 ←1 · `ui/actions/attention.js` →12 ←2 · `ui/actions/catalogs.js` →6 ←1 · `ui/actions/forms.js` →16 ←1 · `ui/actions/outputs.js` →9 ←1 · `ui/actions/patients.js` →16 ←1 · `ui/attachmentsView.js` →5 ←2 · `ui/attentionView.js` →12 ←7 · `ui/auditView.js` →11 ←1 · `ui/busy.js` →3 ←3 · `ui/catalogView.js` →11 ←5 · `ui/checkView.js` →6 ←1 · `ui/clinicalForm.js` →5 ←3 · `ui/context.js` →21 ←1 · `ui/dialog.js` →2 ←6 · `ui/dom.js` →0 ←33 · `ui/errorLog.js` →3 ←5 · `ui/events.js` →1 ←14 · `ui/exportView.js` →10 ←2 · `ui/gesDialog.js` →7 ←1 · `ui/guard.js` →0 ←2 · `ui/headerFit.js` →0 ←1 · `ui/html.js` →1 ←24 · `ui/icons.js` →1 ←4 · `ui/images.js` →0 ←2 · `ui/ipdDialog.js` →10 ←1 · `ui/lock.js` →6 ←1 · `ui/menu.js` →1 ←4 · `ui/modal.js` →2 ←13 · `ui/patientDialogs.js` →9 ←2 · `ui/patientFields.js` →3 ←6 · `ui/permissionsView.js` →3 ←1 · `ui/practice.js` →4 ←3 · `ui/recetaDialog.js` →5 ←1 · `ui/registryView.js` →8 ←2 · `ui/rut.js` →2 ←3 · `ui/settingsSections.js` →2 ←1 · `ui/settingsView.js` →8 ←3 · `ui/statsView.js` →4 ←2 · `ui/syncController.js` →10 ←2 · `ui/syncView.js` →7 ←1 · `ui/updateNotice.js` →2 ←1 · `ui/usersView.js` →15 ←1 · `ui/userView.js` →12 ←2 · `ui/version.js` →1 ←2
+`ui/accounts.js` →19 ←1 · `ui/actions/attachments.js` →8 ←1 · `ui/actions/attention.js` →13 ←2 · `ui/actions/catalogs.js` →6 ←1 · `ui/actions/forms.js` →16 ←1 · `ui/actions/outputs.js` →9 ←1 · `ui/actions/patients.js` →16 ←1 · `ui/attachmentsView.js` →5 ←2 · `ui/attentionView.js` →12 ←7 · `ui/auditView.js` →11 ←1 · `ui/busy.js` →3 ←3 · `ui/catalogView.js` →11 ←5 · `ui/checkView.js` →7 ←1 · `ui/clinicalForm.js` →5 ←3 · `ui/context.js` →21 ←1 · `ui/dialog.js` →2 ←8 · `ui/dom.js` →0 ←33 · `ui/errorLog.js` →3 ←5 · `ui/events.js` →1 ←14 · `ui/exportView.js` →11 ←2 · `ui/gesDialog.js` →7 ←1 · `ui/guard.js` →0 ←2 · `ui/headerFit.js` →0 ←1 · `ui/html.js` →1 ←24 · `ui/icons.js` →1 ←4 · `ui/images.js` →0 ←2 · `ui/ipdDialog.js` →10 ←1 · `ui/lock.js` →6 ←1 · `ui/menu.js` →1 ←4 · `ui/modal.js` →2 ←13 · `ui/patientDialogs.js` →9 ←2 · `ui/patientFields.js` →3 ←6 · `ui/permissionsView.js` →4 ←1 · `ui/practice.js` →4 ←3 · `ui/recetaDialog.js` →5 ←1 · `ui/registryView.js` →9 ←2 · `ui/rut.js` →2 ←3 · `ui/settingsSections.js` →2 ←1 · `ui/settingsView.js` →12 ←3 · `ui/statsView.js` →4 ←2 · `ui/syncController.js` →10 ←2 · `ui/syncView.js` →7 ←1 · `ui/updateNotice.js` →2 ←1 · `ui/usersView.js` →15 ←1 · `ui/userView.js` →12 ←2 · `ui/version.js` →1 ←2
 

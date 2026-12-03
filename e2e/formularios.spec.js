@@ -235,13 +235,17 @@ test('formularios: la sincronización conserva ediciones de dos PC y cierra una 
     await b.getByRole('menuitem', { name: /^Receta para lentes/ }).click();
     const current = b.locator('dialog.clinical-form');
     await expect(current.getByLabel('Lejos OD', { exact: true })).toHaveValue('-4,00');
-    // Eliminar la atención en otro PC también cierra la ventana, sin recrear el registro.
+    // Anular la atención clínica en otro PC también cierra la ventana del formulario, sin recrear el registro.
     await showPatientRecord(a, 'Paciente Ficticio Dos Equipos');
     await a.locator('#patAttentions .prow').first().locator('[data-a="del"]').click();
-    await a.locator('#msgDlg').getByRole('button', { name: 'Eliminar', exact: true }).click();
+    await expect(a.locator('#dlgTitle')).toHaveText('Anular atención');
+    await a.locator('#dlg_motivo').fill('Anulada en otro equipo');
+    await a.locator('#dlgOk').click();
+    await expect(a.locator('#toast')).toHaveText('Atención anulada');
     await syncNow(a);
     await b.locator('#syncNowBtn').evaluate((el) => el.click());
     await expect(current).toHaveCount(0);
+    await expect(b.locator('#voidBanner')).toBeVisible();
   } finally {
     await contextB.close();
   }

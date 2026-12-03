@@ -25,14 +25,25 @@ import { isObject } from '../crypto.js';
 /** Eventos que puede informar la app (los demás los registra el servidor). */
 export const CLIENT_EVENTS = Object.freeze([
   'ficha.ver',
+  'paciente.crear',
+  'paciente.editar',
+  'paciente.unir',
+  'paciente.eliminar',
   'atencion.ver',
   'atencion.pdf',
   'atencion.nota',
+  'atencion.anular',
+  'atencion.eliminar',
+  'formulario.ges',
+  'formulario.ipd',
+  'formulario.receta',
   'adjunto.ver',
   'exportar.excel',
+  'exportar.nominal',
   'exportar.seudonimizado',
   'exportar.pdfs',
   'exportar.correspondencia',
+  'auditoria.exportar',
   'respaldo.descargar',
   'respaldo.importar',
   'sesion.bloqueo',
@@ -49,7 +60,7 @@ export const HEX64 = /^[0-9a-f]{64}$/;
 const ID_RE = /^[A-Za-z0-9_:.-]{1,80}$/;
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const ROLE_KEYS = ROLES.map((r) => r.key);
-const LOGOUT_REASONS = Object.freeze(['salir', 'inactividad', 'cierre']);
+const LOGOUT_REASONS = Object.freeze(['salir', 'inactividad', 'cierre', 'bloqueo']);
 const STATES = /** @type {readonly EstadoCuenta[]} */ (Object.freeze(['activo', 'desactivado']));
 
 /**

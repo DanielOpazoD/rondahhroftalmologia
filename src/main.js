@@ -121,7 +121,7 @@ async function main() {
   window.addEventListener('storage', (e) => {
     if (e.key === K.pcKey && e.newValue && pcVault.state === 'clear') void repo.flush().then(() => location.reload());
   });
-  const store = createStore(storage, repo);
+  const store = createStore(storage, repo, { flushStorage: () => sealedLs.flush() });
   if (practice) {
     seedPractice(store);
     document.body.classList.add('practice');
@@ -162,7 +162,8 @@ async function main() {
   $('#saveRetry').addEventListener('click', () => repo.flush().then(saveBar));
   // Tras cada escritura que falla (aviso del repositorio), se muestra la barra.
   window.addEventListener('hhr:storage-error', () => setTimeout(saveBar, 0));
-  initErrorLog(ctx);
+  const renderErrors = initErrorLog(ctx);
+  ctx.on(TOPICS.DATOS, renderErrors);
   // Cuentas de usuario (ADR 0014) y bloqueo: antes de mostrar datos.
   afterUnlock = async () => {
     await repo.init();

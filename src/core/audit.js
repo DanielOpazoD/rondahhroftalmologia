@@ -18,6 +18,14 @@ const CHECK_LABELS = Object.fromEntries([
   ...DIAGNOSTICOS.map((d) => [d.key, 'Dx ' + d.label]),
 ]);
 
+/** Etiquetas de campos de sistema que no son inputs del formulario (anulación lógica). @type {Record<string, string>} */
+const SYSTEM_LABELS = {
+  anulada_en: 'Anulada el',
+  anulada_motivo: 'Motivo de anulación',
+  anulada_por: 'Anulada por',
+  anulada_por_id: 'ID quien anuló',
+};
+
 /** Etiqueta de un campo de formulario clínico. @param {RegExpExecArray} form */
 function clinicalFormLabel(form) {
   const title = form[1] === 'ges' ? 'GES' : form[1] === 'ipd' ? 'IPD' : 'Receta de lentes';
@@ -35,7 +43,10 @@ function clinicalFormLabel(form) {
 export function auditLabel(path, procs = []) {
   const form = /^f\.form_(ges|ipd|receta)_(.+)$/.exec(path);
   if (form) return clinicalFormLabel(form);
-  if (path.startsWith('f.')) return /** @type {Record<string, string>} */ (ETIQUETAS)[path.slice(2)] || path.slice(2);
+  if (path.startsWith('f.')) {
+    const key = path.slice(2);
+    return SYSTEM_LABELS[key] || /** @type {Record<string, string>} */ (ETIQUETAS)[key] || key;
+  }
   if (path.startsWith('checks.')) return CHECK_LABELS[path.slice(7)] || path.slice(7);
   if (path === 'cat') return 'Catarata (ojo)';
   if (path === 'pacienteId') return 'Paciente (vínculo)';

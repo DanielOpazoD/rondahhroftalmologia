@@ -10,12 +10,14 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { APP, SEXOS } from '../../config/catalogs.js';
 import { ESPECIALIDAD } from './config.js';
 import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '../../core/format.js';
+import { isVoidedRecord } from '../../core/record.js';
 import { wrapText } from '../../core/pdfTexto.js';
 import { antecedentsList, requestedList, diagnosesList, proceduresDone, procLabel, examFindings, actionsList } from './clinica.js';
 
 const PAGE = /** @type {[number, number]} */ ([612, 792]); // carta
 const M = 54; // margen
 const GREY = rgb(0.38, 0.42, 0.46);
+const VOID_RED = rgb(0.75, 0.12, 0.12);
 const SIZE = 10;
 const LINE = SIZE * 1.35;
 
@@ -80,7 +82,10 @@ export function clinicalSections(rec, procs) {
 
 /** Metadatos del documento. @param {PDFDocument} doc @param {Record<string, string>} f @param {Date} now */
 function setMetadata(doc, f, now) {
-  doc.setTitle(toWinAnsi(`Atención ${ESPECIALIDAD.nombre} - ${f.paciente_nombre || f.paciente_rut || ''} - ${fmtDate(f.fecha_atencion)}`));
+  const prefix = f.anulada_en ? '[ANULADA] ' : '';
+  doc.setTitle(
+    toWinAnsi(`${prefix}Atención ${ESPECIALIDAD.nombre} - ${f.paciente_nombre || f.paciente_rut || ''} - ${fmtDate(f.fecha_atencion)}`),
+  );
   doc.setSubject(toWinAnsi(`Hoja de atención ${ESPECIALIDAD.nombre} - rondas y operativos`));
   doc.setAuthor(toWinAnsi(f.medico_nombre || APP.establecimiento));
   doc.setCreator(`${ESPECIALIDAD.nombre} HHR v${APP.version}`);
@@ -178,12 +183,22 @@ export async function buildAttentionPdf(_templateBytes, rec, procs, opts = {}) {
   y -= 12;
   text([doctorName(f.medico_nombre), f.medico_rut?.trim() && 'RUT ' + f.medico_rut.trim()].filter(Boolean).join(' - ') || 'Firma', fx, 9);
 
+  if (isVoidedRecord(rec)) drawVoidStamp(doc, bold, rec);
   if (footer) drawFooters(doc, font, rec, now);
 
   setMetadata(doc, f, now);
 
   const bytes = await doc.save();
   return { bytes, pages: doc.getPageCount(), overflow: [] };
+}
+
+/** Sello visible en cada página si la atención fue anulada lógicamente. @param {PDFDocument} doc @param {PDFFont} bold @param {Atencion} rec */
+function drawVoidStamp(doc, bold, rec) {
+  const f = rec.f || {};
+  const label = toWinAnsi(`DOCUMENTO ANULADO${f.anulada_motivo ? ' - Motivo: ' + f.anulada_motivo : ''}`);
+  for (const p of doc.getPages()) {
+    p.drawText(label, { x: M, y: PAGE[1] - 24, size: 8.5, font: bold, color: VOID_RED });
+  }
 }
 
 /**
@@ -194,7 +209,8 @@ export async function buildAttentionPdf(_templateBytes, rec, procs, opts = {}) {
  */
 function drawFooters(doc, font, rec, now) {
   const pages = doc.getPages();
-  const left = toWinAnsi(`${APP.establecimiento} - ID atención ${rec.id || 'sin guardar'} - emitido ${fmtDateTime(now)}`);
+  const mark = isVoidedRecord(rec) ? ' - ANULADA' : '';
+  const left = toWinAnsi(`${APP.establecimiento} - ID atención ${rec.id || 'sin guardar'}${mark} - emitido ${fmtDateTime(now)}`);
   pages.forEach((p, i) => {
     p.drawText(left, { x: M, y: 24, size: 7, font, color: GREY });
     const right = `Página ${i + 1} de ${pages.length}`;

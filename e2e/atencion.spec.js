@@ -109,22 +109,31 @@ test('crear un médico desde el menú rellena la atención', async ({ page }) =>
   await expect(page.locator('#medicoSel option:checked')).toHaveText('Dra. Prueba E2E · 12.345.678-5');
 });
 
-test('estadística y exportar Excel', async ({ page }) => {
+test('estadística y exportar Excel (agregado por defecto y nómina confidencial)', async ({ page }) => {
   await fillPatient(page, { nombre: 'Estad Uno' });
   await page.locator('#dxChips .chip[data-k="diagnostico_miopia"]').click();
   await save(page);
   await tab(page, 'Reportes');
   await expect(page.locator('#stOut .kpi').first()).toContainText('1');
-  // Reportes: un solo menú «Descargar» con todas las salidas.
+  // Reportes: un solo menú «Descargar» con salidas agregadas, nómina confidencial, PDFs y seudonimizados.
   await page.locator('#repDownload').click();
   const menu = page.getByRole('menu', { name: 'Descargar' });
-  await expect(menu.getByRole('menuitem')).toHaveCount(4);
+  await expect(menu.getByRole('menuitem')).toHaveCount(5);
   await expect(menu.getByRole('menuitem', { name: /PDF de cada atención/ })).toContainText('1 hoja');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    menu.getByRole('menuitem', { name: /Estadística \(Excel\)/ }).click(),
+    menu.getByRole('menuitem', { name: /Estadística agregada \(Excel\)/ }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^estadistica_oftalmo_.*\.xlsx$/);
+  // Nómina nominal exige confirmación explícita.
+  await page.locator('#repDownload').click();
+  await page.getByRole('menuitem', { name: /Nómina nominal/ }).click();
+  await expect(page.locator('#msgTitle')).toHaveText('Nómina nominal (confidencial)');
+  const [nominal] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#msgDlg').getByRole('button', { name: 'Descargar nómina' }).click(),
+  ]);
+  expect(nominal.suggestedFilename()).toMatch(/^CONFIDENCIAL_nomina_oftalmo_.*\.xlsx$/);
   // Seudonimizados desde la misma pestaña (Excel).
   await page.locator('#repDownload').click();
   const [anon] = await Promise.all([
@@ -132,6 +141,39 @@ test('estadística y exportar Excel', async ({ page }) => {
     page.getByRole('menuitem', { name: /seudonimizados \(Excel\)/ }).click(),
   ]);
   expect(anon.suggestedFilename()).toMatch(/seudonimizado.*\.xlsx$/);
+});
+
+test('anulación lógica de atención clínica: pide motivo, bloquea edición y excluye de estadística', async ({ page }) => {
+  await fillPatient(page, { nombre: 'Paciente Anulacion' });
+  await page.locator('#dxChips .chip[data-k="diagnostico_miopia"]').click();
+  await page.locator('#plan').fill('Control en 3 meses');
+  await save(page);
+  await showPatientRecord(page, 'Paciente Anulacion');
+  await page.locator('#patAttentions .prow').first().locator('[data-a="del"]').click();
+  const dlg = page.locator('#dlg');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('#dlgTitle')).toHaveText('Anular atención');
+  await dlg.locator('#dlg_motivo').fill('no');
+  await dlg.locator('#dlgOk').click();
+  await expect(dlg.locator('#dlgErr')).toContainText('al menos 4 caracteres');
+  await dlg.locator('#dlg_motivo').fill('Registro duplicado de prueba');
+  await dlg.locator('#dlgOk').click();
+  await expect(page.locator('#toast')).toHaveText('Atención anulada');
+  await expect(page.locator('#patAttentions .prow')).toHaveCount(0);
+  await expect(page.locator('#patDel')).toHaveCount(0);
+  await expect(page.locator('.voided-list summary')).toContainText('1 atención anulada');
+  // Excluida de estadística.
+  await tab(page, 'Reportes');
+  await expect(page.locator('#stOut')).toContainText('No hay atenciones en este filtro.');
+  // Se puede consultar en solo lectura con aviso visible.
+  await showPatientRecord(page, 'Paciente Anulacion');
+  await page.locator('.voided-list summary').click();
+  await page.locator('#patVoided [data-a="open"]').first().click();
+  await expect(page.locator('#voidBanner')).toBeVisible();
+  await expect(page.locator('#voidBanner')).toContainText('Registro duplicado de prueba');
+  await expect(page.locator('#tbState')).toHaveText('Anulada');
+  await expect(page.locator('#plan')).toBeDisabled();
+  await expect(page.locator('#bSave')).toBeHidden();
 });
 
 test('la política de seguridad bloquea scripts inyectados', async ({ page }) => {

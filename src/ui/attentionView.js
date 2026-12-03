@@ -7,7 +7,7 @@ import { formatRut, isIsoDate, fmtDateTime, fmtDate } from '../core/format.js';
 import { auditLabel, shortValue } from '../core/audit.js';
 import { patientIdFor, attentionsOf } from '../core/patient.js';
 import { refreshRutMarks } from './rut.js';
-import { validateRecord, applyBirthDate, findDuplicate } from '../core/record.js';
+import { validateRecord, applyBirthDate, findDuplicate, isVoidedRecord } from '../core/record.js';
 import { renderCatalogSelects } from './catalogView.js';
 import { initSexSelector, renderSexSelector } from './patientFields.js';
 import { refreshNames } from '../core/names.js';
@@ -202,6 +202,18 @@ const setPressed = (b, on) => {
   b.setAttribute('aria-pressed', String(on));
 };
 
+/** Aviso superior cuando la atención abierta fue anulada lógicamente. @param {import('../core/record.js').AtencionEnBlanco | Atencion} rec */
+function renderVoidBanner(rec) {
+  const banner = $('#voidBanner');
+  const voided = isVoidedRecord(rec);
+  banner.hidden = !voided;
+  if (!voided) return;
+  const when = fmtDateTime(new Date(rec.f.anulada_en));
+  const who = rec.f.anulada_por ? ` por ${rec.f.anulada_por}` : '';
+  const reason = rec.f.anulada_motivo ? ` Motivo: ${rec.f.anulada_motivo}.` : '';
+  banner.textContent = `Atención anulada el ${when}${who}.${reason} Se conserva en solo lectura para auditoría clínica.`;
+}
+
 /**
  * Refleja el registro en edición en el formulario.
  * @param {AppContext} ctx
@@ -211,6 +223,7 @@ export function syncAttentionView(ctx) {
   const active = hasActiveAttention(rec);
   $('#atEmpty').hidden = active;
   $('#atWork').hidden = !active;
+  renderVoidBanner(rec);
   refreshNames(rec.f);
   // El aviso de cambios de otro equipo es de una atención: se oculta al cambiar de atención.
   const notice = $('#remoteBanner');
@@ -260,6 +273,7 @@ export function syncAttentionView(ctx) {
   renderHistory(ctx);
   renderToolbar(ctx);
   showValidation(ctx);
+  ctx.applyPermissions?.();
   void renderAttachments(ctx);
 }
 
@@ -281,6 +295,7 @@ function duplicateOf(ctx) {
  * @param {boolean} dup ¿hay otra atención del paciente ese día?
  */
 function saveState(ctx, dup) {
+  if (isVoidedRecord(ctx.rec)) return 'Anulada';
   if (!ctx.dirty) return ctx.rec.id ? 'Guardada' : 'Sin datos';
   const blocking = validateRecord(editingOf(ctx)).errors[0];
   if (blocking) return `Sin guardar · ${blocking}`;
@@ -303,7 +318,7 @@ export function renderToolbar(ctx) {
   $('#tbName').textContent = f.paciente_nombre?.trim() || (ctx.rec.id ? '(sin nombre)' : 'Nueva atención');
   const el = $('#tbState');
   el.textContent = saveState(ctx, Boolean(dup));
-  el.className = ctx.dirty ? 'dirty' : ctx.rec.id ? 'saved' : '';
+  el.className = isVoidedRecord(ctx.rec) ? 'dirty' : ctx.dirty ? 'dirty' : ctx.rec.id ? 'saved' : '';
 }
 
 /**
@@ -335,7 +350,7 @@ export function showValidation(ctx, { showErrors = false } = {}) {
 }
 
 /** @type {Record<string, string>} */
-const TIPO = { ingresada: 'Ingresada a la lista', creada: 'Creada', editada: 'Editada', eliminada: 'Eliminada' };
+const TIPO = { ingresada: 'Ingresada a la lista', creada: 'Creada', editada: 'Editada', anulada: 'Anulada', eliminada: 'Eliminada' };
 
 /** Temporizador del aviso de cambios de otro equipo. @type {ReturnType<typeof setTimeout> | undefined} */
 let remoteTimer;

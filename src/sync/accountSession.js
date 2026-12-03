@@ -6,7 +6,7 @@
  * la cola del registro de accesos (con ID opaco para `ficha.ver`).
  */
 import { nameParts } from '../core/names.js';
-import { accountRut, initialPassword, newUserId, passwordProblem } from '../core/accounts.js';
+import { accountRut, generateTempPassword, newUserId, passwordProblem } from '../core/accounts.js';
 import { sha256, toHex } from '../lib/sha256.js';
 import { verifyTotp, otpauthUri } from '../lib/totp.js';
 import { importEncKey, DecryptError, isObject } from './crypto.js';
@@ -104,7 +104,7 @@ export function createAccountSession({
     pending2fa: null,
     /** Paso 2 sin conexión pendiente. @type {{uid: string, local: string, acceso: string, data: import('./accountCrypto.js').DatosCuentaLocal} | null} */
     pendingOffline: null,
-    /** Sesión abierta pero aún falta cambiar clave y/o activar 2FA antes de desbloquear el PC. @type {{rut: string, sal: string, iter: number, local: string, teamKey: string, totpSecreto?: string, debeConfigurar2fa: boolean} | null} */
+    /** Sesión abierta pero aún falta cambiar clave y/o activar 2FA antes de desbloquear el PC. @type {{rut: string, sal: string, iter: number, local: string, teamKey: string, totpSecreto?: string, debeConfigurar2fa: boolean, currentPassword?: string} | null} */
     pendingSetup: null,
     /** Clave `local` transitoria mientras se reconfigura 2FA desde Ajustes. @type {string | null} */
     reconfigLocal: null,
@@ -266,7 +266,16 @@ export function createAccountSession({
     const weak = !u.debeCambiar && Boolean(passwordProblem(password));
     if (u.debeCambiar || weak || need2fa) {
       st.weakPassword = weak;
-      st.pendingSetup = { rut, sal, iter, local: sec.local, teamKey, totpSecreto: u.totpSecreto, debeConfigurar2fa: need2fa };
+      st.pendingSetup = {
+        rut,
+        sal,
+        iter,
+        local: sec.local,
+        teamKey,
+        totpSecreto: u.totpSecreto,
+        debeConfigurar2fa: need2fa,
+        currentPassword: password,
+      };
       if (u.debeCambiar) return { status: 'change', nombre: perfil.nombre };
       if (weak) return { status: 'change', nombre: perfil.nombre, weak: true };
       return { status: 'setup_2fa', nombre: perfil.nombre };
@@ -552,6 +561,8 @@ export function createAccountSession({
    */
   async function changePassword(password, accesoActual, totpSecreto) {
     const { user, token: tok, complemento, teamKey, currentAccess } = changeContext(accesoActual);
+    const problem = passwordProblem(password, { rut: user.rut, current: st.pendingSetup?.currentPassword });
+    if (problem) throw new Error(problem);
     const c = await credentialsFor({ password, teamKeyB64: teamKey, uid: user.id, complemento, iterations });
     const body = {
       sal: c.sal,
@@ -624,10 +635,12 @@ export function createAccountSession({
     return true;
   }
 
-  /** Sale: cierra la sesión en el servidor (o la registra si fue sin conexión). @param {'salir' | 'inactividad' | 'cierre'} [motivo] */
+  /** Sale: envía eventos pendientes y cierra la sesión en el servidor (o la registra si fue sin conexión). @param {'salir' | 'inactividad' | 'cierre' | 'bloqueo'} [motivo] */
   async function logout(motivo = 'salir') {
-    if (st.token) await api.salir(st.token, motivo).catch(() => {});
-    else if (st.user) event('sesion.fin_local');
+    if (st.token) {
+      await flushEvents().catch(() => {});
+      await api.salir(st.token, motivo).catch(() => {});
+    } else if (st.user) event('sesion.fin_local');
     clear();
   }
 
@@ -750,8 +763,9 @@ export function createAccountSession({
 
   /**
    * Agrega un evento al registro de accesos (se envía con `flushEvents`).
-   * Para `ficha.ver`, convierte el id local `p_...` (SHA-256 sin clave del RUT)
-   * al id opaco `h_...` (HMAC con la clave del equipo), evitando fugas de RUT en `_auditoria`.
+   * Para cualquier evento cuyo objeto sea una ficha (`p_...`, SHA-256 sin clave
+   * del RUT), lo convierte al id opaco `h_...` (HMAC con la clave del equipo),
+   * evitando fugas de RUT en `_auditoria`.
    * @param {string} ev
    * @param {string} [obj]
    * @param {{n?: number}} [extra]
@@ -759,7 +773,7 @@ export function createAccountSession({
   function event(ev, obj, extra = {}) {
     if (!st.on || !st.user) return;
     let target = obj;
-    if (ev === 'ficha.ver' && target && target.startsWith('p_')) {
+    if (target && target.startsWith('p_')) {
       const encKey = store.loadSyncConfig()?.encKey;
       if (encKey) target = serverId(encKey, target);
     }
@@ -791,7 +805,8 @@ export function createAccountSession({
     if (!cfg?.token || cfg.mode === 'cuenta') throw new Error('Primero activa la sincronización con la contraseña del equipo.');
     const uid = newUserId();
     const { complemento } = await api.preparar(cfg.token, uid);
-    const c = await credentialsFor({ password: initialPassword(p.rut), teamKeyB64: cfg.encKey, uid, complemento, iterations });
+    const tempPassword = generateTempPassword();
+    const c = await credentialsFor({ password: tempPassword, teamKeyB64: cfg.encKey, uid, complemento, iterations });
     const perfil = await encryptProfile(await importEncKey(cfg.encKey), uid, {
       nombre: p.nombre,
       ...nameParts(p),
@@ -809,6 +824,7 @@ export function createAccountSession({
       envuelta: c.envuelta,
     });
     markOn();
+    return { tempPassword };
   }
 
   /** Cancela un desafío 2FA en curso (botón «Volver»). */

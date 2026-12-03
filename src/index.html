@@ -123,6 +123,7 @@
     </div>
 
     <div class="banner" id="roBanner" hidden>Solo lectura: tu perfil puede ver las atenciones, no editarlas. El ingreso y los datos del paciente se registran en la pestaña Pacientes.</div>
+    <div class="banner warn" id="voidBanner" role="status" hidden></div>
 
     <div class="banner warn dupbar" id="dupBanner" hidden>
       <span id="dupText"></span>
@@ -181,7 +182,7 @@
       <button type="button" class="btn sm" id="anPreview">Vista previa</button>
       <button type="button" class="btn sm" id="anXlsx">Descargar Excel</button>
       <button type="button" class="btn sm" id="anJson">Descargar JSON</button>
-      <button type="button" class="btn d sm" id="anKey" title="Contiene nombres y RUT: no compartir">Tabla de correspondencia (confidencial)</button>
+      <button type="button" class="btn d sm" id="anKey" data-perm="ajustes" title="Contiene nombres y RUT: no compartir">Tabla de correspondencia (confidencial)</button>
     </div>
     <div id="anCheck" class="banner" hidden></div>
     <p class="hint">La tabla de correspondencia relaciona cada código con el paciente. Guárdala aparte y no la subas a servicios externos. Huella de la clave: <code id="anFp">—</code></p>
@@ -276,7 +277,7 @@
       </div>
     <details class="card" id="errCard">
       <summary><b>Registro de errores</b> <span class="badge" id="errCount">0</span></summary>
-      <p class="hint">Errores de este equipo, para enviarlos a soporte si algo falla. No salen del equipo por sí solos. Pueden incluir algún dato: compártelo solo con soporte.</p>
+      <p class="hint">Errores de este equipo, cifrados localmente y sin RUT ni credenciales, para enviarlos a soporte si algo falla. No salen del equipo por sí solos.</p>
       <p class="hint" id="errEmpty">Sin errores registrados.</p>
       <pre class="note" id="errText" tabindex="0" hidden></pre>
       <div class="row u-gap8">
@@ -314,11 +315,11 @@
   <div class="ajsec" id="aj-datos" role="tabpanel" aria-labelledby="ajt-datos" hidden>
     <div class="card">
         <h2>Respaldo</h2>
-        <p class="muted">Copia de las atenciones de este equipo (y sus adjuntos) en un archivo. Al importar se suman sin duplicar.</p>
+        <p class="muted">Copia cifrada (AES-256-GCM) de las atenciones de este equipo y sus adjuntos. Al importar se suman sin duplicar.</p>
         <div class="row">
-          <button type="button" class="btn sm" id="bkExp">Descargar respaldo</button>
+          <button type="button" class="btn sm" id="bkExp" data-perm="ajustes">Descargar respaldo cifrado</button>
           <button type="button" class="btn sm" id="bkImpBtn" data-perm="ajustes">Importar</button>
-          <input type="file" id="bkImp" accept=".json,.zip,application/json,application/zip" hidden>
+          <input type="file" id="bkImp" accept=".json,.zip,.hhrbk,application/json,application/zip" hidden>
         </div>
       </div>
     <details class="card danger">
@@ -332,7 +333,7 @@
   <div class="ajsec" id="aj-admin" role="tabpanel" aria-labelledby="ajt-admin" hidden>
     <div class="card" id="usersCard" hidden>
       <h2>Usuarios <span class="badge" id="usersCount">0</span></h2>
-      <p class="hint">Cada persona entra con su RUT. La clave inicial es su RUT sin dígito verificador (vence en 24 horas); al entrar debe crear la suya.</p>
+      <p class="hint">Cada persona entra con su RUT. Al crear o restablecer una cuenta se genera una clave temporal aleatoria de un solo uso (vence en 12 horas); al entrar debe crear la suya.</p>
       <div class="row u-gap8 u-wrap u-aic">
         <input id="usersSearch" type="search" placeholder="Buscar por nombre o RUT" aria-label="Buscar usuario" class="u-grow u-minw160">
         <button type="button" class="btn p sm" id="usersAdd"><svg aria-hidden="true"><use href="#i-plus"/></svg>Nuevo usuario</button>
@@ -526,7 +527,7 @@
       </div>
     </form>
     <p class="msg err" id="loginErr" role="alert"></p>
-    <p class="hint" id="loginFirst">¿Primer ingreso? Tu clave inicial es tu RUT sin dígito verificador.</p>
+    <p class="hint" id="loginFirst">¿Primer ingreso? Solicita tu clave temporal de un solo uso al administrador.</p>
     <button type="button" class="linkbtn" id="loginPractice">Practicar con datos de ejemplo</button>
   </div>
 </dialog>

@@ -4,12 +4,12 @@
  * administrador, restablecer la clave y desactivar o reactivar.
  *
  * Todo lo sensible se calcula en este PC: el perfil se cifra con la clave del
- * equipo y la clave inicial (RUT sin dígito verificador) nunca viaja.
+ * equipo y la clave temporal aleatoria nunca viaja al servidor en texto plano.
  */
 import { nameParts, personName } from '../core/names.js';
 import { profileNameFields, profileNameValues } from './patientFields.js';
 import { ROLES } from '../config/catalogs.js';
-import { accountRut, initialPassword, newUserId, rutBody, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
+import { accountRut, generateTempPassword, newUserId, INITIAL_PASSWORD_HOURS } from '../core/accounts.js';
 import { rolLabel } from '../core/catalog.js';
 import { formatRut, fmtDate, normalizeText } from '../core/format.js';
 import { importEncKey } from '../sync/crypto.js';
@@ -18,7 +18,7 @@ import { decryptProfile, encryptProfile, credentialsFor } from '../sync/accountC
 import { $, toast, required } from './dom.js';
 import { html, setHtml } from './html.js';
 import { openDialog } from './dialog.js';
-import { uiAlert, uiConfirm } from './modal.js';
+import { uiAlert, uiConfirm, uiCopy } from './modal.js';
 import { icon } from './icons.js';
 import { TOPICS, tabTopic } from './events.js';
 
@@ -186,7 +186,8 @@ export function initUsersView(ctx) {
       const t = await token();
       const uid = newUserId();
       const { complemento } = await api.preparar(t, uid);
-      const c = await credentialsFor({ password: initialPassword(p.rut), teamKeyB64: teamKeyB64(), uid, complemento });
+      const tempPassword = generateTempPassword();
+      const c = await credentialsFor({ password: tempPassword, teamKeyB64: teamKeyB64(), uid, complemento });
       const perfil = await encryptProfile(await importEncKey(teamKeyB64()), uid, {
         nombre: p.nombre,
         ...nameParts(p),
@@ -205,9 +206,10 @@ export function initUsersView(ctx) {
         envuelta: c.envuelta,
       });
       await load();
-      uiAlert({
+      await uiCopy({
         title: 'Cuenta creada',
-        message: `${p.nombre} entra con su RUT (${formatRut(p.rut)}) y la clave inicial ${rutBody(p.rut)}, que vence en ${INITIAL_PASSWORD_HOURS} horas. Al entrar, deberá crear su clave personal.`,
+        message: `${p.nombre} entra con su RUT (${formatRut(p.rut)}) y esta clave temporal de un solo uso (vence en ${INITIAL_PASSWORD_HOURS} horas). Entrégasela por un canal seguro; no se volverá a mostrar:`,
+        copyText: tempPassword,
         tone: 'ok',
       });
     } catch (e) {
@@ -277,7 +279,7 @@ export function initUsersView(ctx) {
   async function reset(u) {
     const ok = await uiConfirm({
       title: 'Restablecer clave',
-      message: `La clave de ${u.nombre} volverá a ser la inicial: su RUT sin dígito verificador (${rutBody(u.rut)}), válida por ${INITIAL_PASSWORD_HOURS} horas. Sus sesiones abiertas se cierran y al entrar deberá crear una clave nueva.`,
+      message: `Se generará una clave temporal aleatoria de un solo uso para ${u.nombre}, válida por ${INITIAL_PASSWORD_HOURS} horas. Sus sesiones abiertas se cierran y al entrar deberá crear una clave nueva.`,
       tone: 'warn',
       okLabel: 'Restablecer',
     });
@@ -285,10 +287,16 @@ export function initUsersView(ctx) {
     try {
       const t = await token();
       const { complemento } = await api.preparar(t, u.id, true);
-      const c = await credentialsFor({ password: initialPassword(u.rut), teamKeyB64: teamKeyB64(), uid: u.id, complemento });
+      const tempPassword = generateTempPassword();
+      const c = await credentialsFor({ password: tempPassword, teamKeyB64: teamKeyB64(), uid: u.id, complemento });
       await api.restablecer(t, { id: u.id, sal: c.sal, iter: c.iter, acceso: c.acceso, envuelta: c.envuelta });
       await load();
-      toast(`Clave de ${u.nombre} restablecida`);
+      await uiCopy({
+        title: 'Clave restablecida',
+        message: `Entrega esta clave temporal de un solo uso a ${u.nombre} por un canal seguro (vence en ${INITIAL_PASSWORD_HOURS} horas; no se volverá a mostrar):`,
+        copyText: tempPassword,
+        tone: 'ok',
+      });
     } catch (e) {
       uiAlert({ title: 'No se restableció la clave', message: /** @type {Error} */ (e).message, tone: 'danger' });
     }

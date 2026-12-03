@@ -6,6 +6,7 @@
 import { SEXOS } from '../config/catalogs.js';
 import { fmtDate, normalizeText, cleanRut, ageAt, isIsoDate, todayIso, isValidRut, compareCode, compareEs } from '../core/format.js';
 import { isAttended, patientLabel, isCanonicalPatient, findDuplicatePairs, isDeletedPatient, patientsById } from '../core/patient.js';
+import { activeRecords, isVoidedRecord } from '../core/record.js';
 import { diagnosesList, proceduresDone } from '../specialties/activa/index.js';
 import { $, dataOf } from './dom.js';
 import { html, setHtml, join } from './html.js';
@@ -64,7 +65,10 @@ export function initRegistryView(ctx) {
     if (closestTo(e, '#patNew')) return ctx.openPatientId && openNewAttentionDialog(ctx, ctx.openPatientId);
     if (closestTo(e, '#patEdit')) return ctx.openPatientId && ctx.editPatient(ctx.openPatientId);
     if (closestTo(e, '#patDel')) return ctx.openPatientId && void ctx.deletePatient(ctx.openPatientId);
-    attentionAction(ctx, /** @type {HTMLButtonElement | null} */ (closestTo(e, '#patAttentions button[data-a]')));
+    attentionAction(
+      ctx,
+      /** @type {HTMLButtonElement | null} */ (closestTo(e, '#patAttentions button[data-a], #patVoided button[data-a]')),
+    );
   });
   $('#dupList').addEventListener('click', (/** @type {MouseEvent} */ e) => {
     const b = closestTo(e, 'button[data-a]');
@@ -198,7 +202,8 @@ export function renderRegistry(ctx) {
   $('#futureBanner').textContent = future
     ? `Hay ${future} atención(es) guardadas con una versión más nueva de la app. Recarga la página para verlas y editarlas.`
     : '';
-  const groups = byPatient(ctx.records);
+  const groups = byPatient(activeRecords(ctx.records));
+  const voidedGroups = byPatient(ctx.records.filter(isVoidedRecord));
 
   const sel = $('#regOp');
   const ops = ctx.operativos.map((o) => o.nombre);
@@ -232,7 +237,7 @@ export function renderRegistry(ctx) {
     setHtml($('#regList'), html`<div class="empty">${empty}</div>`);
     return;
   }
-  const rows = patients.slice(0, shown).map(({ p, recs }) => patientRow(ctx, p, recs));
+  const rows = patients.slice(0, shown).map(({ p, recs }) => patientRow(ctx, p, recs, voidedGroups.get(p.id) || []));
   const rest = patients.length - shown;
   const more =
     rest > 0
@@ -319,8 +324,9 @@ function rowMeta(p, last) {
  * @param {AppContext} ctx
  * @param {Paciente} p
  * @param {AtencionGuardada[]} recs de la más reciente a la más antigua (puede estar vacía)
+ * @param {AtencionGuardada[]} voidedRecs atenciones anuladas lógicamente
  */
-function patientRow(ctx, p, recs) {
+function patientRow(ctx, p, recs, voidedRecs) {
   const open = ctx.openPatientId === p.id;
   const last = rowLast(recs);
   return html`<div class="pitem${open ? ' open' : ''}">
@@ -334,7 +340,7 @@ function patientRow(ctx, p, recs) {
         <svg class="chev" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
       </button>
     </div>
-    ${open ? patientDetail(ctx, p, recs) : ''}
+    ${open ? patientDetail(ctx, p, recs, voidedRecs) : ''}
   </div>`;
 }
 
@@ -343,13 +349,18 @@ function patientRow(ctx, p, recs) {
  * @param {AppContext} ctx
  * @param {Paciente} p
  * @param {AtencionGuardada[]} recs
+ * @param {AtencionGuardada[]} voidedRecs
  */
-function patientDetail(ctx, p, recs) {
+function patientDetail(ctx, p, recs, voidedRecs) {
   const meta = patientMeta(p);
   const summary = patientSummary(recs, ctx.especialidadNombre);
   const rows = recs.length ? recs.map((r) => attentionRow(ctx, r)) : html`<p class="hint patempty">Sin atenciones registradas aún.</p>`;
-  const delBtn = !recs.length
-    ? html`<button type="button" class="btn d sm" id="patDel" title="Eliminar ficha" aria-label="Eliminar ficha de ${patientLabel(p)}">${icon('trash')}Eliminar ficha</button>`
+  const delBtn =
+    !recs.length && !voidedRecs.length
+      ? html`<button type="button" class="btn d sm" id="patDel" title="Eliminar ficha" aria-label="Eliminar ficha de ${patientLabel(p)}">${icon('trash')}Eliminar ficha</button>`
+      : '';
+  const voidedBox = voidedRecs.length
+    ? html`<details class="voided-list"><summary>${voidedRecs.length} ${voidedRecs.length === 1 ? 'atención anulada' : 'atenciones anuladas'}</summary><div id="patVoided" class="plist">${voidedRecs.map((r) => voidedAttentionRow(ctx, r))}</div></details>`
     : '';
   return html`<div class="pdetail">
     <div class="patcard" id="patCard">
@@ -361,6 +372,28 @@ function patientDetail(ctx, p, recs) {
       </div>
     </div>
     <div id="patAttentions" class="plist">${rows}</div>
+    ${voidedBox}
+  </div>`;
+}
+
+/**
+ * Una atención anulada lógicamente (solo lectura; sin opción de eliminar).
+ * @param {AppContext} ctx
+ * @param {AtencionGuardada} r
+ */
+function voidedAttentionRow(ctx, r) {
+  const rmeta = [r.f.anulada_motivo && `Motivo: ${r.f.anulada_motivo}`, r.f.anulada_por && `por ${r.f.anulada_por}`, r.f.operativo]
+    .filter(Boolean)
+    .join(' · ');
+  return html`<div class="prow off${ctx.rec.id === r.id ? ' active' : ''}">
+    <button type="button" class="pmain" data-a="open" data-id="${r.id}" title="Ver atención anulada (solo lectura)">
+      <span class="pname">${fmtDate(r.f.fecha_atencion) || 'Sin fecha'}</span>
+      <span class="pmeta">${rmeta}</span>
+      <span class="ptags"><span class="state bad">Anulada</span></span>
+    </button>
+    <div class="pact">
+      <button type="button" class="ib sm" data-a="pdf" data-id="${r.id}" title="Descargar PDF (anulada)" aria-label="Descargar PDF">${icon('pdf')}</button>
+    </div>
   </div>`;
 }
 
@@ -391,7 +424,7 @@ function attentionRow(ctx, r) {
     <div class="pact">
       <button type="button" class="ib sm" data-a="copy" data-id="${r.id}" title="Copiar nota" aria-label="Copiar nota">${icon('copy')}</button>
       <button type="button" class="ib sm" data-a="pdf" data-id="${r.id}" title="Descargar PDF" aria-label="Descargar PDF" aria-haspopup="menu">${icon('pdf')}</button>
-      <button type="button" class="ib sm danger"${done ? html` data-perm="clinico"` : ''} data-a="del" data-id="${r.id}" title="Eliminar" aria-label="Eliminar atención">${icon('trash')}</button>
+      <button type="button" class="ib sm danger"${done ? html` data-perm="clinico"` : ''} data-a="del" data-id="${r.id}" title="${done ? 'Anular atención' : 'Eliminar'}" aria-label="${done ? 'Anular atención' : 'Eliminar atención'}">${icon('trash')}</button>
     </div>
   </div>`;
 }

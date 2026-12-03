@@ -5,7 +5,7 @@
 import { SEXOS } from '../../config/catalogs.js';
 import { AGE_GROUPS, DIAGNOSTICOS, SOLICITADOS, ANTECEDENTES } from './config.js';
 import { parseNumber } from '../../core/format.js';
-import { patientIdentityKey } from '../../core/record.js';
+import { patientIdentityKey, isVoidedRecord, activeRecords } from '../../core/record.js';
 import { proceduresDone } from './clinica.js';
 
 /** @import { Atencion } from '../../domain' */
@@ -29,6 +29,7 @@ import { proceduresDone } from './clinica.js';
 export function filterRecords(records, filter = {}) {
   const { operativo, desde, hasta } = filter;
   return records.filter((r) => {
+    if (isVoidedRecord(r)) return false;
     const fecha = r.f?.fecha_atencion || '';
     return (!operativo || r.f?.operativo === operativo) && (!desde || fecha >= desde) && (!hasta || fecha <= hasta);
   });
@@ -46,11 +47,17 @@ export function describeFilter(filter = {}, fmt = (x) => x) {
 }
 
 /**
- * Operativos distintos presentes en los registros, ordenados.
+ * Operativos distintos presentes en los registros vigentes, ordenados.
  * @param {Atencion[]} records
  */
 export function operativosOf(records) {
-  return [...new Set(records.map((r) => (r.f?.operativo || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  return [
+    ...new Set(
+      activeRecords(records)
+        .map((r) => (r.f?.operativo || '').trim())
+        .filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'es'));
 }
 
 /**
@@ -181,6 +188,7 @@ function countDay(porDia, fecha, pk, done) {
  * @param {import('./config.js').ProcDef[]} procs
  */
 export function computeStats(records, procs) {
+  const live = activeRecords(records);
   /** @type {Record<string, ConteoProc>} */
   const proc = {}; // nombre -> {pac, od, oi, ojos}
   /** @type {Record<string, number>} */
@@ -208,7 +216,7 @@ export function computeStats(records, procs) {
   /** @type {Gestiones} */
   const gest = { ges: 0, ic: 0, receta: 0, seguimiento: 0, alta: 0 };
 
-  for (const r of records) {
+  for (const r of live) {
     const f = r.f || {};
     const pk = patientIdentityKey(r);
     pats.add(pk);
@@ -232,7 +240,7 @@ export function computeStats(records, procs) {
 
   const procTotal = Object.values(proc).reduce((a, o) => a + o.pac, 0);
   return {
-    n: records.length,
+    n: live.length,
     pacientes: pats.size,
     proc,
     procTotal,

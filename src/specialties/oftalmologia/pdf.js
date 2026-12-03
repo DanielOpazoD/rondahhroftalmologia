@@ -18,12 +18,14 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { APP } from '../../config/catalogs.js';
 import { ANTECEDENTES, SOLICITADOS, DIAGNOSTICOS } from './config.js';
 import { fmtDate, fmtDateTime, toWinAnsi, fileSafe, rutKey, doctorName } from '../../core/format.js';
+import { isVoidedRecord } from '../../core/record.js';
 import { proceduresDone, procLabel, pioFor, procDescriptions } from './clinica.js';
 
 const MIN_LINE_PT = 7; // tamaño mínimo legible en líneas
 const MIN_BOX_PT = 6.5; // tamaño mínimo en recuadros multilínea
 const MAX_PT = 10;
 const GREY = rgb(0.38, 0.42, 0.46);
+const VOID_RED = rgb(0.75, 0.12, 0.12);
 
 /** @import { PDFFont, PDFTextField } from 'pdf-lib' */
 /** @import { Atencion } from '../../domain' */
@@ -292,7 +294,8 @@ function fillChecks(form, rec) {
 
 /** Metadatos del documento (título, autor, fechas). @param {PDFDocument} doc @param {Record<string, string>} f @param {Date} now */
 function setMetadata(doc, f, now) {
-  doc.setTitle(toWinAnsi(`Atención oftalmológica - ${f.paciente_nombre || f.paciente_rut || ''} - ${fmtDate(f.fecha_atencion)}`));
+  const prefix = f.anulada_en ? '[ANULADA] ' : '';
+  doc.setTitle(toWinAnsi(`${prefix}Atención oftalmológica - ${f.paciente_nombre || f.paciente_rut || ''} - ${fmtDate(f.fecha_atencion)}`));
   doc.setSubject('Hoja de atención oftalmológica - rondas y operativos');
   doc.setAuthor(toWinAnsi(f.medico_nombre || APP.establecimiento));
   doc.setCreator(`${APP.nombre} v${APP.version}`);
@@ -334,6 +337,7 @@ export async function buildAttentionPdf(templateBytes, rec, procs, opts = {}) {
   // La página 2 de la plantilla está en blanco: se reemplaza por la hoja complementaria si hace falta.
   keepFirstPage(doc);
   if (overflow.length) drawAnnex(doc, { font, bold }, rec, procs, annex, procsInAnnex ? done : []);
+  if (isVoidedRecord(rec)) drawVoidStamp(doc, bold, rec);
   if (footer) drawFooters(doc, font, rec, now);
   setMetadata(doc, f, now);
 
@@ -443,6 +447,16 @@ function drawAnnex(doc, fonts, rec, procs, sections, done) {
   page.drawText(firma, { x: width - M - 200, y, size: 9, font });
 }
 
+/** Sello visible en cada página si la atención fue anulada lógicamente. @param {PDFDocument} doc @param {PDFFont} bold @param {Atencion} rec */
+function drawVoidStamp(doc, bold, rec) {
+  const f = rec.f || {};
+  const label = toWinAnsi(`DOCUMENTO ANULADO${f.anulada_motivo ? ' - Motivo: ' + f.anulada_motivo : ''}`);
+  for (const p of doc.getPages()) {
+    const { height } = p.getSize();
+    p.drawText(label, { x: 54, y: height - 22, size: 8.5, font: bold, color: VOID_RED });
+  }
+}
+
 /**
  * @param {PDFDocument} doc
  * @param {PDFFont} font
@@ -451,7 +465,8 @@ function drawAnnex(doc, fonts, rec, procs, sections, done) {
  */
 function drawFooters(doc, font, rec, now) {
   const pages = doc.getPages();
-  const left = toWinAnsi(`${APP.establecimiento} - ID atención ${rec.id || 'sin guardar'} - emitido ${fmtDateTime(now)}`);
+  const mark = isVoidedRecord(rec) ? ' - ANULADA' : '';
+  const left = toWinAnsi(`${APP.establecimiento} - ID atención ${rec.id || 'sin guardar'}${mark} - emitido ${fmtDateTime(now)}`);
   pages.forEach((p, i) => {
     const { width } = p.getSize();
     p.drawText(left, { x: 54, y: 24, size: 7, font, color: GREY });

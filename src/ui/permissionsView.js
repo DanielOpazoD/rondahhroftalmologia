@@ -14,6 +14,7 @@
  */
 import { can, PERMISSIONS } from '../core/permissions.js';
 import { isAttended } from '../core/patient.js';
+import { isVoidedRecord } from '../core/record.js';
 import { $, toast } from './dom.js';
 
 /** Zonas de la atención que siguen activas en solo lectura (abrir adjuntos, historial, atenciones anteriores, estado vacío). */
@@ -22,18 +23,13 @@ const READ_ONLY_KEEP = ['#attCard', '#histCard', '#patPrev', '.toolbar', '#atEmp
 /** @param {import('./context.js').AppContext} ctx */
 const user = (ctx) => ctx.accounts?.user || null;
 
-/** Aplica los permisos de la persona en la sesión a la interfaz. @param {import('./context.js').AppContext} ctx */
-export function applyPermissions(ctx) {
-  const u = user(ctx);
-  const edit = can(u, PERMISSIONS.EDITAR_CLINICO);
-  const settings = can(u, PERMISSIONS.AJUSTES);
-  document.body.classList.toggle('perm-solo-lectura', !edit);
-  document.body.classList.toggle('perm-sin-ajustes', !settings);
+/** Habilita o bloquea controles del formulario de atención según `editable`. @param {boolean} editable */
+function setFormEditable(editable) {
   const form = document.getElementById('t-at');
   const controls = form ? [...form.querySelectorAll('input, textarea, select, button')] : [];
   for (const el of /** @type {(HTMLInputElement | HTMLButtonElement)[]} */ (controls)) {
     if (READ_ONLY_KEEP.some((s) => el.closest(s))) continue;
-    if (!edit) {
+    if (!editable) {
       if (!el.disabled) el.dataset.roDisabled = '1';
       el.disabled = true;
     } else if (el.dataset.roDisabled) {
@@ -41,7 +37,20 @@ export function applyPermissions(ctx) {
       delete el.dataset.roDisabled;
     }
   }
-  $('#roBanner').hidden = edit;
+}
+
+/** Aplica los permisos de la persona en la sesión a la interfaz. @param {import('./context.js').AppContext} ctx */
+export function applyPermissions(ctx) {
+  const u = user(ctx);
+  const roleEdit = can(u, PERMISSIONS.EDITAR_CLINICO);
+  const voided = isVoidedRecord(ctx.rec);
+  const edit = roleEdit && !voided;
+  const settings = can(u, PERMISSIONS.AJUSTES);
+  document.body.classList.toggle('perm-solo-lectura', !roleEdit);
+  document.body.classList.toggle('perm-sin-ajustes', !settings);
+  document.getElementById('atWork')?.classList.toggle('voided-ro', voided);
+  setFormEditable(edit);
+  $('#roBanner').hidden = roleEdit || voided;
   $('#bForms').hidden = !ctx.hasClinicalForms;
   $('#bForms').disabled = !edit;
   document.body.classList.toggle('has-forms', ctx.hasClinicalForms);

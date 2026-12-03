@@ -4,10 +4,20 @@
 import { DEFAULT_PROCS } from '../specialties/activa/config.js';
 import { todayIso } from '../core/format.js';
 import { buildBackup, parseBackup, mergeBackup, packBackup, unpackBackup, attachmentsToImport } from '../core/backup.js';
+import {
+  backupCryptoAvailable,
+  backupPasswordProblem,
+  isEncryptedBackupBytes,
+  encryptBackupBytes,
+  decryptBackupBytes,
+} from '../core/backupCrypto.js';
+import { can, PERMISSIONS } from '../core/permissions.js';
 import { fmtSize } from '../core/attachments.js';
 import { createSecret } from '../core/pseudonym.js';
+import { utf8 } from '../lib/sha256.js';
 import { $, download, toast } from './dom.js';
 import { uiAlert, uiConfirm } from './modal.js';
+import { openDialog } from './dialog.js';
 import { html, setHtml } from './html.js';
 
 /** @param {import('./context.js').AppContext} ctx */
@@ -75,79 +85,14 @@ export function initSettingsView(ctx) {
   ['#setFlatten', '#setFooter'].forEach((s) => $(s).addEventListener('change', saveSettings));
   ['#setPie', '#setDevice'].forEach((s) => $(s).addEventListener('change', saveSettings));
 
-  $('#bkExp').addEventListener('click', async () => {
-    const { store } = ctx;
-    const attachments = store.supportsAttachments() ? store.loadAttachments() : [];
-    const data = buildBackup({
-      records: ctx.records,
-      futureRecords: store.loadFutureRecords(),
-      procs: ctx.procs,
-      anonSecret: store.loadSecret(),
-      practica: ctx.practice,
-      auditDocs: store.loadAuditDocs(),
-      patients: store.loadPatients(),
-      attachments,
-    });
-    // Con adjuntos, un ZIP con su contenido; sin adjuntos, el JSON de siempre.
-    /** @type {Map<string, Uint8Array>} */
-    const contents = new Map();
-    if (attachments.length) {
-      const have = new Set(await store.attachmentDataIds());
-      for (const a of attachments) {
-        const d = have.has(a.id) ? await store.loadAttachmentData(a.id) : undefined;
-        if (d) contents.set(a.id, d.bytes);
-      }
-    }
-    if (contents.size) {
-      const zip = packBackup(data, contents);
-      download(
-        new Blob([/** @type {BlobPart} */ (zip)], { type: 'application/zip' }),
-        `respaldo_oftalmo_${todayIso()}.zip`,
-        'application/zip',
-      );
-      toast(`Respaldo descargado (con ${contents.size} adjunto(s), ${fmtSize(zip.length)})`);
-    } else {
-      download(JSON.stringify(data), `respaldo_oftalmo_${todayIso()}.json`, 'application/json');
-      toast('Respaldo descargado');
-    }
-    ctx.persist(() => store.saveLastBackup(Date.now()));
-    ctx.accounts?.event('respaldo.descargar', undefined, { n: ctx.records.length });
-  });
+  $('#bkExp').addEventListener('click', () => void startBackupExport(ctx));
   $('#bkImpBtn').addEventListener('click', () => $('#bkImp').click());
   $('#bkImp').addEventListener('change', async (/** @type {Event} */ e) => {
     const input = /** @type {HTMLInputElement} */ (e.target);
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    try {
-      const { text, contents } = unpackBackup(new Uint8Array(await file.arrayBuffer()));
-      const incoming = parseBackup(text);
-      assertSameMode(incoming, Boolean(ctx.practice));
-      const localData = {
-        records: ctx.records,
-        futureRecords: ctx.store.loadFutureRecords(),
-        procs: ctx.procs,
-        auditDocs: ctx.store.loadAuditDocs(),
-        patients: ctx.store.loadPatients(),
-      };
-      const merged = await mergeWithConfirm(localData, incoming);
-      ctx.store.saveRecords([...merged.records, ...merged.futureRecords]);
-      ctx.store.saveAuditDocs(merged.auditDocs);
-      ctx.store.savePatients(merged.patients);
-      ctx.store.saveProcs(merged.procs);
-      const attMsg = await importAttachments(ctx, incoming, contents);
-      const keyMsg = adoptSecret(ctx, incoming);
-      ctx.reload();
-      ctx.sync?.schedule();
-      ctx.accounts?.event('respaldo.importar', undefined, { n: merged.added + merged.updated });
-      uiAlert({
-        title: 'Respaldo importado',
-        message: `${merged.added} nuevas, ${merged.updated} actualizadas y ${merged.unchanged} sin cambios.${attMsg}${keyMsg}`,
-        tone: 'ok',
-      });
-    } catch (err) {
-      uiAlert({ title: 'No se pudo importar', message: /** @type {Error} */ (err).message, tone: 'danger' });
-    }
+    await runBackupImport(ctx, file);
   });
 
   $('#anRegen').addEventListener('click', async () => {
@@ -183,6 +128,177 @@ export function initSettingsView(ctx) {
 }
 
 /** Respaldo leído y validado (ver parseBackup). @typedef {ReturnType<typeof parseBackup>} RespaldoEntrante */
+
+/**
+ * Reúne los datos y adjuntos locales para armar un respaldo.
+ * @param {import('./context.js').AppContext} ctx
+ */
+async function collectBackupPayload(ctx) {
+  const { store } = ctx;
+  const attachments = store.supportsAttachments() ? store.loadAttachments() : [];
+  const data = buildBackup({
+    records: ctx.records,
+    futureRecords: store.loadFutureRecords(),
+    procs: ctx.procs,
+    anonSecret: store.loadSecret(),
+    practica: ctx.practice,
+    auditDocs: store.loadAuditDocs(),
+    patients: store.loadPatients(),
+    attachments,
+  });
+  /** @type {Map<string, Uint8Array>} */
+  const contents = new Map();
+  if (attachments.length) {
+    const have = new Set(await store.attachmentDataIds());
+    for (const a of attachments) {
+      const d = have.has(a.id) ? await store.loadAttachmentData(a.id) : undefined;
+      if (d) contents.set(a.id, d.bytes);
+    }
+  }
+  return { data, contents };
+}
+
+/**
+ * Inicia la descarga de respaldo: en datos reales pide clave para cifrarlo con AES-256-GCM;
+ * en modo práctica (datos ficticios) descarga sin cifrar.
+ * @param {import('./context.js').AppContext} ctx
+ */
+async function startBackupExport(ctx) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden descargar respaldos.');
+    return;
+  }
+  if (ctx.practice) return finishBackupExport(ctx, null);
+  if (!backupCryptoAvailable()) {
+    const ok = await uiConfirm({
+      title: 'Respaldo sin cifrar',
+      message: 'Este navegador no permite cifrar archivos al abrir la app localmente (file://). ¿Descargar sin cifrar igual?',
+      tone: 'warn',
+      okLabel: 'Descargar sin cifrar',
+    });
+    if (ok) await finishBackupExport(ctx, null);
+    return;
+  }
+  openDialog({
+    title: 'Cifrar respaldo',
+    okLabel: 'Descargar cifrado',
+    fields: [
+      { id: 'pass', label: 'Clave del respaldo (mínimo 8 caracteres)', type: 'password', placeholder: 'Guárdala en un lugar seguro' },
+      { id: 'pass2', label: 'Repite la clave', type: 'password', placeholder: 'Repite la misma clave' },
+    ],
+    onSave: (v) => {
+      const err = backupPasswordProblem(v.pass);
+      if (err) return err;
+      if (v.pass !== v.pass2) return 'Las claves no coinciden.';
+      setTimeout(() => {
+        void finishBackupExport(ctx, v.pass);
+      }, 0);
+      return null;
+    },
+  });
+}
+
+/**
+ * Genera y descarga el archivo de respaldo (cifrado si hay clave).
+ * @param {import('./context.js').AppContext} ctx
+ * @param {string | null} password
+ */
+async function finishBackupExport(ctx, password) {
+  const { data, contents } = await collectBackupPayload(ctx);
+  if (password) {
+    const raw = contents.size ? packBackup(data, contents) : utf8(JSON.stringify(data));
+    const envelope = await encryptBackupBytes(raw, { contentKind: contents.size ? 'zip' : 'json', password });
+    download(envelope, `respaldo_oftalmo_${todayIso()}.hhrbk.json`, 'application/json');
+    toast(
+      contents.size
+        ? `Respaldo cifrado descargado (con ${contents.size} adjunto(s), ${fmtSize(envelope.length)})`
+        : 'Respaldo cifrado descargado',
+    );
+  } else if (contents.size) {
+    const zip = packBackup(data, contents);
+    download(
+      new Blob([/** @type {BlobPart} */ (zip)], { type: 'application/zip' }),
+      `respaldo_oftalmo_${todayIso()}.zip`,
+      'application/zip',
+    );
+    toast(`Respaldo descargado (con ${contents.size} adjunto(s), ${fmtSize(zip.length)})`);
+  } else {
+    download(JSON.stringify(data), `respaldo_oftalmo_${todayIso()}.json`, 'application/json');
+    toast('Respaldo descargado');
+  }
+  ctx.persist(() => ctx.store.saveLastBackup(Date.now()));
+  ctx.accounts?.event('respaldo.descargar', undefined, { n: ctx.records.length });
+}
+
+/** Pide la clave para abrir un respaldo cifrado; null si el usuario cancela. @returns {Promise<string | null>} */
+function askBackupPassword() {
+  return new Promise((resolve) => {
+    /** @type {string | null} */
+    let pass = null;
+    openDialog({
+      title: 'Respaldo cifrado',
+      okLabel: 'Descifrar e importar',
+      fields: [{ id: 'pass', label: 'Clave del respaldo', type: 'password', placeholder: 'Ingresa la clave con que se cifró' }],
+      onSave: (v) => {
+        if (!v.pass) return 'Escribe la clave del respaldo.';
+        pass = v.pass;
+        return null;
+      },
+      onClose: (saved) => resolve(saved ? pass : null),
+    });
+  });
+}
+
+/**
+ * Importa un archivo de respaldo (cifrado v4 o heredado v1–v3 / ZIP).
+ * @param {import('./context.js').AppContext} ctx
+ * @param {File} file
+ */
+async function runBackupImport(ctx, file) {
+  if (!can(ctx.accounts?.user, PERMISSIONS.AJUSTES)) {
+    toast('Solo los administradores pueden importar respaldos.');
+    return;
+  }
+  try {
+    /** @type {Uint8Array} */
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    if (isEncryptedBackupBytes(bytes)) {
+      if (!backupCryptoAvailable()) {
+        throw new Error('Este navegador no permite descifrar respaldos cifrados. Abre la app desde su dirección https.');
+      }
+      const pass = await askBackupPassword();
+      if (!pass) return;
+      bytes = (await decryptBackupBytes(bytes, pass)).bytes;
+    }
+    const { text, contents } = unpackBackup(bytes);
+    const incoming = parseBackup(text);
+    assertSameMode(incoming, Boolean(ctx.practice));
+    const localData = {
+      records: ctx.records,
+      futureRecords: ctx.store.loadFutureRecords(),
+      procs: ctx.procs,
+      auditDocs: ctx.store.loadAuditDocs(),
+      patients: ctx.store.loadPatients(),
+    };
+    const merged = await mergeWithConfirm(localData, incoming);
+    ctx.store.saveRecords([...merged.records, ...merged.futureRecords]);
+    ctx.store.saveAuditDocs(merged.auditDocs);
+    ctx.store.savePatients(merged.patients);
+    ctx.store.saveProcs(merged.procs);
+    const attMsg = await importAttachments(ctx, incoming, contents);
+    const keyMsg = adoptSecret(ctx, incoming);
+    ctx.reload();
+    ctx.sync?.schedule();
+    ctx.accounts?.event('respaldo.importar', undefined, { n: merged.added + merged.updated });
+    uiAlert({
+      title: 'Respaldo importado',
+      message: `${merged.added} nuevas, ${merged.updated} actualizadas y ${merged.unchanged} sin cambios.${attMsg}${keyMsg}`,
+      tone: 'ok',
+    });
+  } catch (err) {
+    uiAlert({ title: 'No se pudo importar', message: /** @type {Error} */ (err).message, tone: 'danger' });
+  }
+}
 
 /**
  * Los datos de ejemplo nunca entran a los datos reales (ni al revés).

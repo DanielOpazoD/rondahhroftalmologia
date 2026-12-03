@@ -79,28 +79,30 @@ async function signedIn() {
   const w = await world();
   const A = w.pc();
   A.store.saveSyncConfig({ encKey: w.keys.encKey, token: w.keys.token });
-  await A.session.activate({ rut: RUT, nombre: 'Dra. Admin', rol: 'medico' });
-  await A.session.login(RUT, '17752753');
+  const { tempPassword } = await A.session.activate({ rut: RUT, nombre: 'Dra. Admin', rol: 'medico' });
+  await A.session.login(RUT, tempPassword);
   const ch = await A.session.changePassword('Ojo#2026');
   assert.equal(ch.status, 'setup_2fa');
   const { secreto, respaldos } = await enrollTotp(A, w.clock);
   A.net.calls.length = 0;
-  return { w, A, secreto, respaldos };
+  return { w, A, secreto, respaldos, tempPassword };
 }
 
-test('sesión: activar, primer ingreso con clave + Google Authenticator obligatorio, y cifrado local sin PII en claro', async () => {
+test('sesión: activar, primer ingreso con clave temporal aleatoria + 2FA obligatorio, y cifrado local sin PII en claro', async () => {
   const w = await world();
   const A = w.pc();
   A.store.saveSyncConfig({ encKey: w.keys.encKey, token: w.keys.token });
-  await A.session.activate({ rut: RUT, nombre: 'Dra. Admin', rol: 'medico' });
+  const { tempPassword } = await A.session.activate({ rut: RUT, nombre: 'Dra. Admin', rol: 'medico' });
+  assert.match(tempPassword, /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
   assert.equal(A.session.on, true);
 
-  // Un PC nuevo entra con el RUT sin dígito verificador: debe crear su clave y luego activar 2FA.
+  // Un PC nuevo NO entra con el RUT; entra con la clave temporal aleatoria, crea su clave personal y activa 2FA.
   const B = w.pc();
-  await assert.rejects(B.session.login(RUT, '17752754'), /incorrectos/);
-  const r = await B.session.login('17752753-k', '17752753');
+  await assert.rejects(B.session.login(RUT, '17752753'), /incorrectos/);
+  const r = await B.session.login('17752753-k', tempPassword);
   assert.deepEqual(r, { status: 'change', nombre: 'Dra. Admin' });
   assert.equal(B.reloadTab(), null, 'sin clave nueva ni 2FA, la sesión de la pestaña no se guarda');
+  await assert.rejects(B.session.changePassword(tempPassword), /distinta/, 'no se puede reutilizar la clave temporal');
   const ch = await B.session.changePassword('Ojo#2026');
   assert.deepEqual(ch, { status: 'setup_2fa', nombre: 'Dra. Admin' });
   assert.equal(B.reloadTab(), null, 'sin confirmar 2FA, la sesión aún no se completa');
@@ -112,13 +114,13 @@ test('sesión: activar, primer ingreso con clave + Google Authenticator obligato
 
   // Cifrado local (ADR 0017): oft_cuentas_locales_v1 NO guarda RUT, nombre, rol ni secreto TOTP en texto plano.
   const rawLocal = JSON.stringify(B.store.loadLocalAccounts());
-  for (const s of ['17752753', 'Dra. Admin', 'medico', secreto, respaldos[0]]) {
+  for (const s of ['17752753', 'Dra. Admin', 'medico', secreto, respaldos[0], tempPassword]) {
     assert.equal(rawLocal.includes(s), false, `no debe quedar en claro en localStorage: ${s}`);
   }
 
-  // En otro PC: la clave inicial ya no sirve; con la clave nueva exige código 2FA (y acepta respaldo).
+  // En otro PC: la clave temporal ya no sirve; con la clave nueva exige código 2FA (y acepta respaldo).
   const C = w.pc();
-  await assert.rejects(C.session.login(RUT, '17752753'), /incorrectos/);
+  await assert.rejects(C.session.login(RUT, tempPassword), /incorrectos/);
   const step1 = await C.session.login(RUT, 'Ojo#2026');
   assert.deepEqual(step1, { status: 'totp', offline: false });
   assert.equal(C.session.user, null, 'antes del código 2FA no se entrega perfil ni sesión');
@@ -195,9 +197,9 @@ test('sesión: componentes del nombre sobreviven al cifrado local, recarga y ent
   const A = w.pc();
   const names = { apellido_paterno: 'Prueba', apellido_materno: 'Ficticio', nombres: 'Profesional' };
   A.store.saveSyncConfig({ encKey: w.keys.encKey, token: w.keys.token });
-  await A.session.activate({ rut: RUT, nombre: 'Nombre anterior', rol: 'medico', ...names });
+  const { tempPassword } = await A.session.activate({ rut: RUT, nombre: 'Nombre anterior', rol: 'medico', ...names });
   const B = w.pc();
-  await B.session.login(RUT, '17752753');
+  await B.session.login(RUT, tempPassword);
   await B.session.changePassword('Ojo#2026');
   const { secreto } = await enrollTotp(B, w.clock);
   assert.equal(B.session.user.nombre, 'Prueba Ficticio Profesional');
@@ -432,23 +434,48 @@ test('activar las cuentas exige un PC con la contraseña del equipo', async () =
 });
 
 test('sesión: una clave anterior a las reglas actuales (6 caracteres, sin símbolo) se cambia al entrar tras 2FA', async () => {
-  const w = await world();
-  const A = w.pc();
-  A.store.saveSyncConfig({ encKey: w.keys.encKey, token: w.keys.token });
-  await A.session.activate({ rut: RUT, nombre: 'Dra. Admin', rol: 'medico' });
-  await A.session.login(RUT, '17752753');
-  await A.session.changePassword('Ojo2026'); // creada antes de 2.28.0
-  const { secreto } = await enrollTotp(A, w.clock);
+  const { w, A, secreto } = await signedIn();
+  // Simula una cuenta que quedó con clave antigua (sin símbolo, creada antes de 2.28.0) en el servidor.
+  const tok = A.session.token();
+  const uid = A.session.user.id;
+  const prep = await w.accounts.handler(
+    new Request('https://x/api/cuentas/preparar', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: uid, existente: true }),
+    }),
+  );
+  const { complemento } = await prep.json();
+  const weakCreds = await credentialsFor({ password: 'Ojo2026', teamKeyB64: w.keys.encKey, uid, complemento, iterations: ITER });
+  await w.accounts.handler(
+    new Request('https://x/api/cuentas/clave', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sal: weakCreds.sal,
+        iter: weakCreds.iter,
+        acceso: weakCreds.acceso,
+        envuelta: weakCreds.envuelta,
+        accesoActual: (await import('../src/sync/accountCrypto.js')).deriveAccountSecrets
+          ? (
+              await (
+                await import('../src/sync/accountCrypto.js')
+              ).deriveAccountSecrets('Ojo#2026', A.store.loadLocalAccounts()[uid].sal, ITER)
+            ).acceso
+          : '',
+      }),
+    }),
+  );
 
   const B = w.pc();
   assert.deepEqual(await login2fa(B, RUT, 'Ojo2026', secreto, w.clock), { status: 'change', nombre: 'Dra. Admin', weak: true });
   assert.equal(B.reloadTab(), null, 'sin clave nueva no hay sesión');
   assert.equal(B.session.pendingChange, true);
-  assert.deepEqual(await B.session.changePassword('Ojo#2026'), { status: 'ok', nombre: 'Dra. Admin' });
+  assert.deepEqual(await B.session.changePassword('Ojo#2027'), { status: 'ok', nombre: 'Dra. Admin' });
   assert.ok(B.reloadTab()?.token);
   const C = w.pc();
   await assert.rejects(C.session.login(RUT, 'Ojo2026'), /incorrectos/);
-  assert.equal((await login2fa(C, RUT, 'Ojo#2026', secreto, w.clock)).status, 'ok');
+  assert.equal((await login2fa(C, RUT, 'Ojo#2027', secreto, w.clock)).status, 'ok');
 });
 
 test('sesión: con los datos del PC cifrados (ADR 0016), la llave se abre solo TRAS verificar 2FA (en línea y sin conexión)', async () => {

@@ -36,6 +36,7 @@ import { sha256 } from '../lib/sha256.js';
 import { rutKey, normalizeText, compareCode } from './format.js';
 import { unknownFields, isSafeField } from './compat.js';
 import { isClinicalFormContent } from './clinicalForms.js';
+import { VOIDED_FIELDS, isVoidedRecord } from './fields.js';
 
 /** @typedef {import('../domain').Paciente} Paciente */
 /** @typedef {import('../domain').RegistroFusionable} RegistroFusionable */
@@ -246,14 +247,16 @@ export function missingPatients(records, patients) {
 
 /**
  * Atenciones de un paciente, de la más reciente a la más antigua.
+ * Por defecto excluye las atenciones anuladas lógicamente.
  * @template {RegistroFusionable} T
  * @param {T[]} records
  * @param {string} pacienteId
+ * @param {{includeVoided?: boolean}} [o]
  * @returns {T[]}
  */
-export function attentionsOf(records, pacienteId) {
+export function attentionsOf(records, pacienteId, { includeVoided = false } = {}) {
   return records
-    .filter((r) => r.pacienteId === pacienteId)
+    .filter((r) => r.pacienteId === pacienteId && (includeVoided || !isVoidedRecord(r)))
     .sort(
       (a, b) =>
         compareCode(b.f?.fecha_atencion || '', a.f?.fecha_atencion || '') ||
@@ -265,10 +268,11 @@ export function attentionsOf(records, pacienteId) {
 /**
  * ¿La atención ya tiene datos clínicos? (si no, es un preingreso pendiente).
  * Se consideran clínicos todos los campos que no son del paciente ni de la
- * organización (operativo, fecha, médico).
+ * organización (operativo, fecha, médico, ni marcas de anulación).
  */
 const NON_CLINICAL = new Set([
   ...PATIENT_FIELDS,
+  ...VOIDED_FIELDS,
   'paciente_edad',
   'operativo',
   'fecha_atencion',

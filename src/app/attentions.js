@@ -4,7 +4,7 @@
  * PURAS, sin DOM ni almacenamiento. La interfaz (ui/actions/) solo orquesta:
  * pide confirmaciones, persiste y re-dibuja. Así cada regla se prueba en Node.
  */
-import { blankRecord, normalizeRecord, newRecordId, applyBirthDate, isSavedRecord } from '../core/record.js';
+import { blankRecord, normalizeRecord, newRecordId, applyBirthDate, isSavedRecord, isVoidedRecord } from '../core/record.js';
 import { mergeRecords, sameContent, stampChanges, ensureFt } from '../core/merge.js';
 import { resolvePatientId, patientFields, PATIENT_FIELDS, isDeletedPatient, DELETED_FIELD, renormalizePatient } from '../core/patient.js';
 import { rutKey } from '../core/format.js';
@@ -209,7 +209,7 @@ export function editPatientData({ patient, fields, records, now }) {
   p.updated = Math.max(now, (patient.updated || 0) + 1);
   const out = [];
   for (const r of records) {
-    if (r.pacienteId !== patient.id) continue;
+    if (r.pacienteId !== patient.id || isVoidedRecord(r)) continue;
     const next = ensureFt(structuredClone(r));
     const u = Math.max(now, (r.updated || 0) + 1);
     writeEdits(next.f, next.ft, changed, fields, u);

@@ -3004,8 +3004,23 @@
   /* ------------------------------------------------ permisos y bloqueo */
   /* Permisos por rol (ui/permissionsView.js): controles que la persona no puede usar. */
   body.perm-solo-lectura [data-perm~='clinico'],
-  body.perm-sin-ajustes [data-perm~='ajustes'] {
+  body.perm-sin-ajustes [data-perm~='ajustes'],
+  #atWork.voided-ro #bSave,
+  #atWork.voided-ro #attAdd,
+  #atWork.voided-ro #attList [data-a='del'] {
     display: none;
+  }
+  .voided-list {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+  }
+  .voided-list summary {
+    color: var(--mut);
+    font-size: var(--fs-sm);
+  }
+  .voided-list .plist {
+    margin-top: 6px;
   }
   /* Bloqueado: nada fuera de la pantalla de bloqueo se ve (ni se imprime: capa print). */
   html.locked body > :not(.lockdlg) {
